@@ -7,6 +7,10 @@
       "plc_name": {
         "type": "string",
         "description": "Name of the target PLC to compile (optional, defaults to first PLC)."
+      },
+      "type_name": {
+        "type": "string",
+        "description": "Compile a single PLC data type by name after import and before export. Omit for PLC software compilation."
       }
     },
     "additionalProperties": false

@@ -42,7 +42,7 @@ namespace TiaOpennessMcp.Tia
                 Name = tag.Name,
                 DataType = tag.DataTypeName,
                 LogicalAddress = tag.LogicalAddress,
-                Comment = GetSafeAttribute(tag, "Comment"),
+                Comment = ReadEditingLanguageText(tag.Comment),
                 TableName = tableLocation.Table.Name,
                 GroupPath = tableLocation.GroupPath,
                 MetadataNotReturned = new List<string> { "stableId", "revision" }

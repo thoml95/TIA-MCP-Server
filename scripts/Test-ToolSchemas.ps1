@@ -46,7 +46,10 @@ try {
         foreach ($property in $exported.parameters.properties.PSObject.Properties) {
             if ($property.Value.type -ne 'array') { continue }
             $arrayCount++
-            $expectedType = if ($property.Name -in @('ranges', 'entries', 'parameters')) { 'object' } else { 'string' }
+            $expectedType = $checkedIn.parameters.properties.($property.Name).items.type
+            if ($expectedType -notin @('object', 'string')) {
+                throw "$($exported.name).$($property.Name) must have a supported checked-in item type."
+            }
             if ($property.Value.items.type -ne $expectedType) {
                 throw "$($exported.name).$($property.Name) must have $expectedType items."
             }

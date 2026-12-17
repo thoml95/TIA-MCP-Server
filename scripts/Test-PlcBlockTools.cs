@@ -95,6 +95,8 @@ internal static class PlcBlockToolTests
                 (tool.InputSchema.Required == null || tool.InputSchema.Required.Count == 0),
                 name + " exposes file_path and requires no single source");
         }
+        ToolProperty typeName = tools.Single(tool => tool.Name == "tia_compile").InputSchema.Properties["type_name"];
+        Check(typeName.Type == "string", "tia_compile accepts a targeted UDT name");
         ToolProperty backup = tools.Single(tool => tool.Name == "tia_import_scl_block").InputSchema.Properties["backup"];
         Check(backup.Type == "boolean" && Equals(backup.Default, true), "tia_import_scl_block.backup defaults to true");
         Check(tools.Single(tool => tool.Name == "tia_delete_block").Description.Contains("tia_delete_plc_type"),
@@ -277,6 +279,8 @@ internal static class PlcBlockToolTests
             ExpectError(registry, tool, Json(new { file_path = Path.Combine(_temporary, "nope.xml") }), "Import file not found");
             ExpectError(registry, tool, Json(new { file_path = valid }), "Not attached to TIA Portal");
         }
+        ExpectError(registry, "tia_compile", Json(new { type_name = " " }), "non-empty PLC data type name");
+        ExpectError(registry, "tia_compile", "{\"type_name\":null}", "non-empty PLC data type name");
         ExpectError(registry, "tia_import_scl_block", "{}", "Provide exactly one of scl_code or file_path");
         ExpectError(registry, "tia_import_scl_block", Json(new { file_path = valid }), ".scl");
         ExpectError(registry, "tia_import_scl_block", Json(new { file_path = scl, backup = false }), "Not attached to TIA Portal");

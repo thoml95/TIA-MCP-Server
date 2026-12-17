@@ -510,11 +510,20 @@ namespace TiaOpennessMcp.Tools
                         Type = "string",
                         Description = "Name of the target PLC to compile (optional, defaults to first PLC)."
                     };
+                    schema.Properties["type_name"] = new ToolProperty
+                    {
+                        Type = "string",
+                        Description = "Compile a single PLC data type by name after import and before export. Omit for PLC software compilation."
+                    };
                 },
                 args =>
                 {
                     string? plc = GetStringProp(args, "plc_name");
-                    return CallToolResult.Json(TiaManager.Instance.Compile(plc));
+                    string? typeName = GetStringProp(args, "type_name");
+                    if (args.HasValue && args.Value.ValueKind == JsonValueKind.Object &&
+                        args.Value.TryGetProperty("type_name", out _) && string.IsNullOrWhiteSpace(typeName))
+                        return CallToolResult.Error("type_name must be a non-empty PLC data type name.");
+                    return CallToolResult.Json(TiaManager.Instance.Compile(plc, typeName: typeName));
                 });
 
             // 21. tia_get_status
