@@ -1177,7 +1177,7 @@ namespace TiaOpennessMcp.Tia
                 {
                     Name = type.Name,
                     GroupPath = currentPath,
-                    IsConsistent = (bool?)GetSafeAttributeObj(type, "IsConsistent") ?? true
+                    IsConsistent = type.IsConsistent
                 });
             }
 
@@ -1224,9 +1224,15 @@ namespace TiaOpennessMcp.Tia
                 var first = importedTypes.Count > 0 ? importedTypes[0] : null;
                 string fromFile = sourceFilePath == null ? "" : $" from '{sourceFilePath}'";
 
-                return first != null
+                string message = first != null
                     ? $"Successfully imported PLC Type '{first.Name}'{fromFile}. Total imported: {importedTypes.Count}."
                     : $"Successfully imported PLC Type(s){fromFile}.";
+                foreach (PlcType type in importedTypes)
+                {
+                    if (TryReadValue(() => type.IsConsistent) == false)
+                        message += $" Before export, run tia_compile with type_name '{type.Name}' to compile this inconsistent type.";
+                }
+                return message;
             }
             finally
             {
@@ -1288,7 +1294,7 @@ namespace TiaOpennessMcp.Tia
                         Name = tag.Name,
                         DataType = tag.DataTypeName,
                         LogicalAddress = tag.LogicalAddress,
-                        Comment = GetSafeAttribute(tag, "Comment"),
+                        Comment = ReadEditingLanguageText(tag.Comment),
                         TableName = tbl.Name
                     });
                 }
@@ -1319,10 +1325,14 @@ namespace TiaOpennessMcp.Tia
 
         // detectUpToDate is set by tia_compile only: it snapshots every block's CompileDate around the compile and sets
         // UpToDate/Note. tia_import_scl_block passes false, so its Compilation keeps its earlier shape and cost.
-        public CompilationReport Compile(string? plcName = null, bool detectUpToDate = true)
+        public CompilationReport Compile(string? plcName = null, bool detectUpToDate = true, string? typeName = null)
         {
             var plc = FindPlc(plcName);
-            var compilable = plc.GetService<ICompilable>();
+            // Compile is forbidden inside the UDT import transaction. Never widen a type request to the PLC.
+            PlcType? type = typeName == null ? null : (FindTypeRecursive(plc.TypeGroup, typeName)
+                ?? throw new ArgumentException($"PLC type '{typeName}' not found in PLC '{plc.Name}'."));
+            string target = type == null ? $"PlcSoftware '{plc.Name}'" : $"PLC type '{type.Name}'";
+            var compilable = type == null ? plc.GetService<ICompilable>() : type.GetService<ICompilable>();
             if (compilable == null)
             {
                 return new CompilationReport
@@ -1331,12 +1341,13 @@ namespace TiaOpennessMcp.Tia
                     ErrorCount = 1,
                     Messages = new List<CompileMessageItem>
                     {
-                        new CompileMessageItem { Description = $"PlcSoftware '{plc.Name}' does not provide an ICompilable service." }
+                        new CompileMessageItem { Description = $"{target} does not provide an ICompilable service." }
                     }
                 };
             }
 
-            Console.Error.WriteLine($"[TiaManager] Compiling PLC Software '{plc.Name}'...");
+            Console.Error.WriteLine($"[TiaManager] Compiling {target}...");
+            detectUpToDate &= type == null;
             var compileDatesBefore = detectUpToDate ? TrySnapshotCompileDates(plc) : null;
             CompilerResult result = compilable.Compile();
 
