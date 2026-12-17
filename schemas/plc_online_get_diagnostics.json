@@ -1,0 +1,26 @@
+{
+  "name": "plc_online_get_diagnostics",
+  "description": "Read-only. Diagnostics of the CPU connected with plc_online_connect: operating state and mode switch, cycle times, memory usage and the active alarms, which include the CPU\u0027s current system diagnostic alarms. The diagnostic buffer history is not available over this connection. Writes nothing to the CPU. Uses the S7CommPlus driver connection, not TIA Portal Openness: the CPU must be reachable over TCP/IP (port 102), so S7-PLCSIM Advanced in PLCSIM (Softbus) mode is not supported.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "include_alarms": {
+        "type": "boolean",
+        "description": "Read the active alarms. Default true.",
+        "default": true
+      },
+      "include_memory": {
+        "type": "boolean",
+        "description": "Read the memory usage. Default true.",
+        "default": true
+      },
+      "max_alarms": {
+        "type": "integer",
+        "description": "Most alarms returned, 1-1000. Default 200.",
+        "minimum": 1,
+        "default": 200
+      }
+    },
+    "additionalProperties": false
+  }
+}

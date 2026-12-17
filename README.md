@@ -4,13 +4,13 @@
 [![Simulation](https://img.shields.io/badge/Simulation-S7--PLCSIM%20Advanced%20V8.0-008080.svg)](https://support.industry.siemens.com)
 [![Protocol](https://img.shields.io/badge/MCP-2024--11--05-blue.svg)](https://modelcontextprotocol.io)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.8%20x64-512BD4.svg)](https://dotnet.microsoft.com)
-[![Version](https://img.shields.io/badge/Version-v2.14.1-blue.svg)](#version-history--bug-fixes)
-[![Tools](https://img.shields.io/badge/Tools-153%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-153-tools)
+[![Version](https://img.shields.io/badge/Version-v3.0.0-blue.svg)](#version-history--bug-fixes)
+[![Tools](https://img.shields.io/badge/Tools-190%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-190-tools)
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
 A high-performance, persistent **Model Context Protocol (MCP)** server providing AI coding agents (such as **Google Antigravity**, **Claude Desktop**, **Cursor**, and **VS Code**) with direct programmatic control over **Siemens TIA Portal V21** and **S7-PLCSIM Advanced V8.0**.
 
-Equipped with **153 specialized industrial automation tools**, this server bridges generative AI with deterministic industrial hardware and software—enabling automated PLC logic authoring, model-based architecture ingestion (Draw.io / PlantUML / Mermaid), automated design-to-HMI pipelines (Figma to WinCC Unified), live simulation memory I/O, and automated Hardware-in-the-Loop (HIL) sequence verification with telemetry report generation.
+Equipped with **190 specialized industrial automation tools**, this server bridges generative AI with deterministic industrial hardware and software—enabling automated PLC logic authoring, model-based architecture ingestion (Draw.io / PlantUML / Mermaid), automated design-to-HMI pipelines (Figma to WinCC Unified), live simulation memory I/O, and automated Hardware-in-the-Loop (HIL) sequence verification with telemetry report generation.
 
 ---
 
@@ -69,7 +69,7 @@ flowchart TD
     subgraph SERVER["⚡ TiaOpennessMcp Server (Persistent Daemon)"]
         TransportStdio["MCP stdio Handler<br/>Framing & JSON-RPC"]
         TransportHttp["HTTP / SSE Engine<br/>Port 5001"]
-        ToolRegistry["Tool Registry<br/>153 Industrial Automation Tools"]
+        ToolRegistry["Tool Registry<br/>190 Industrial Automation Tools"]
         TiaMgr["TiaManager (Singleton)<br/>Openness COM Bridge"]
         PlcSimMgr["PlcSimManager (Singleton)<br/>PLCSIM API V8.0 Bridge"]
     end
@@ -253,6 +253,40 @@ runtime compiler verdict. Use runtime validation for final visual sign-off.
 - **Set parameters**: `tia_set_technology_object_parameters` validates every value first, then writes them in order and reads each one back. It does not roll back earlier writes when a later one fails.
 - Creating the object does not call it. Call it from a cyclic interrupt OB, for example with `tia_import_scl_block`.
 - **Not verified against a live TIA Portal**: the real parameter names and types of each object version, and whether the writes persist after save.
+### 11. PLC Download, Upload & Compare (5 Tools)
+- `plc_list_download_targets` lists the connection paths TIA Portal offers; `plc_download` loads a PLC to a CPU or to S7-PLCSIM Advanced. Without `confirm: true` it only resolves the path. Stopping the CPU, reinitializing data, protection changes and trusting a TLS certificate each need their own flag; anything else is refused.
+- `plc_compare_online` and `plc_compare` compare offline with online or two PLCs; `plc_upload` loads a station from a CPU into the project.
+- Fail-safe (F) programs cannot be loaded over Openness.
+
+### 12. PLCSIM Advanced Instances (5 Tools)
+- `plcsim_create_instance`, `plcsim_set_power`, `plcsim_delete_instance` manage virtual controllers; `plcsim_archive_storage` and `plcsim_retrieve_storage` save and restore snapshots of the instance storage.
+
+### 13. Library Operations (5 Tools)
+- `tia_list_library_content`, `tia_instantiate_library_type`, `tia_instantiate_master_copy`, `tia_library_update_check` and `tia_update_project_from_library` work with the project library and global libraries.
+
+### 14. PLC Tags, Watch & Force Tables (8 Tools)
+- `tia_create_plc_tag`, `tia_update_plc_tag`, `tia_delete_plc_tag` edit PLC tags.
+- `tia_list_watch_tables`, `tia_get_watch_table`, `tia_create_watch_table`, `tia_set_watch_table_rows`, `tia_delete_watch_table` read and edit watch tables and the force table offline. Modify and force values are only stored in the project; nothing is written to or forced on a CPU.
+
+### 15. Safety & CPU Diagnostics, read-only (2 Tools)
+- `tia_get_safety_info` reads F-signatures, runtime groups and safety settings of an F-CPU from the project. It does not log on, compile or load.
+- `plc_online_get_diagnostics` reads operating state, cycle times, memory usage and active alarms of the CPU connected with `plc_online_connect`.
+
+> [!IMPORTANT]
+> `plc_online_get_diagnostics` does **not** use TIA Portal Openness. Like the other `plc_online_*` tools it talks S7CommPlus over TCP port 102 (S7CommPlusDriver). It needs a real CPU or S7-PLCSIM Advanced in a TCP/IP mode. An instance in PLCSIM (Softbus) mode cannot be reached, and the diagnostic buffer history is not available. Not verified against a CPU yet.
+
+### 16. Software Units & Version Control Interface (9 Tools)
+- `tia_list_software_units`, `tia_create_software_unit`, `tia_update_software_unit`, `tia_delete_software_unit` manage software units and their relations.
+- `vci_list_workspaces`, `vci_create_workspace`, `vci_export_object`, `vci_synchronize`, `vci_delete_workspace` map blocks, PLC data types and tag tables to files in a VCI workspace and synchronize them. Watch tables are not supported by VCI.
+
+### 17. Style Guide Checks (3 Tools)
+- `tia_styleguide_list_rule_sets`, `tia_styleguide_load_rule_sets`, `tia_styleguide_run` check the program against rule sets.
+
+> [!IMPORTANT]
+> The style guide tools need the **TIA Portal Test Suite** option package and license. Without it they return a "not available" error. Not verified yet, because no Test Suite license was available.
+
+### Transactions
+- Project-changing tools run inside one TIA Portal transaction each (`"useTransactions": true` in the `tia` section of `config.json`, default on): one undo step, rollback on error.
 
 ---
 
@@ -392,7 +426,7 @@ stateDiagram-v2
 
 ---
 
-## Complete Tools Reference Dictionary (153 Tools)
+## Complete Tools Reference Dictionary (190 Tools)
 
 | # | Tool Name | Category | Primary Parameters | Description |
 |:---:|:---|:---:|:---|:---|
@@ -550,6 +584,43 @@ stateDiagram-v2
 | 151 | `tia_get_technology_object_parameters` | Technology Objects | `name`, `filter`, `plc_name` | Parameter names, values and CLR types of one technology object. |
 | 152 | `tia_create_technology_object` | Technology Objects | `type`, `name`, `version`, `plc_name` | Create a technology object (e.g. `PID_Temp` 1.1); fails on a name collision. |
 | 153 | `tia_set_technology_object_parameters` | Technology Objects | `name`, `parameters`, `plc_name` | Validate, write and read back technology-object parameters. |
+| 154 | `plc_list_download_targets` | PLC Download | `plc_name` | Connection modes, PG/PC interfaces and target interfaces TIA offers for downloading a PLC. |
+| 155 | `plc_download` | PLC Download | `plc_name`, `pc_interface`, `download_mode`, `confirm`, `allow_stop`, `allow_reinitialize`, … | Compile and download a PLC to the CPU or PLCSIM Advanced; risky load-preview answers need explicit flags. |
+| 156 | `plc_compare_online` | PLC Download | `plc_name`, `pc_interface`, `keep_online`, `include_identical` | Compare the project software with the CPU (online/offline comparison); the CPU is only read. |
+| 157 | `plc_compare` | PLC Download | `plc_name`, `compare_with`, `other_plc_name`, `scope` | Compare a PLC offline with another PLC (software or hardware) or the project library. |
+| 158 | `plc_upload` | PLC Download | `pc_interface`, `address`, `access_password` | Upload a CPU into the project as a new station; lists the connection paths without `pc_interface`. |
+| 159 | `plcsim_create_instance` | PLCSIM Instances | `instance_name`, `cpu_type`, `power_on` | Register a new S7-PLCSIM Advanced instance and power it on. |
+| 160 | `plcsim_set_power` | PLCSIM Instances | `instance_name`, `state` | Power an instance on or off. |
+| 161 | `plcsim_delete_instance` | PLCSIM Instances | `instance_name`, `power_off`, `delete_storage`, `confirm` | Unregister an instance, optionally with its storage. |
+| 162 | `plcsim_archive_storage` | PLCSIM Instances | `instance_name`, `file_path`, `allow_power_cycle` | Save the virtual memory card as a snapshot file. |
+| 163 | `plcsim_retrieve_storage` | PLCSIM Instances | `instance_name`, `file_path`, `allow_power_cycle` | Restore the virtual memory card from a snapshot file. |
+| 164 | `tia_list_library_content` | Library | `library`, `kind`, `query` | List types (IDs, versions) and master copies of the project library or a global library. |
+| 165 | `tia_instantiate_library_type` | Library | `library`, `plc_name`, `type_id`, `version`, `group_path` | Create an FB/FC or PLC data type instance from a released library type version. |
+| 166 | `tia_instantiate_master_copy` | Library | `library`, `master_copy_path`, `target`, `plc_name`, `group_path` | Create a block, type, tag table, group, device or module from a master copy. |
+| 167 | `tia_library_update_check` | Library | `library`, `include_up_to_date` | Preview which instances are out of date compared with the library. |
+| 168 | `tia_update_project_from_library` | Library | `library`, `plc_names`, `type_ids`, `folder_path`, `confirm` | Update instances to the latest released versions. |
+| 169 | `tia_create_plc_tag` | PLC Tags | `table_name`, `tag_name`, `data_type`, `logical_address` | Create a PLC tag in a tag table. |
+| 170 | `tia_update_plc_tag` | PLC Tags | `tag_name`, `new_name`, `data_type`, `logical_address`, `comment` | Change name, type, address, comment or access flags of a PLC tag. |
+| 171 | `tia_delete_plc_tag` | PLC Tags | `tag_name`, `table_name`, `confirm` | Delete a PLC tag. |
+| 172 | `tia_list_watch_tables` | Watch Tables | `plc_name` | List watch tables and the force table with row counts. |
+| 173 | `tia_get_watch_table` | Watch Tables | `kind`, `table_name`, `group_path` | Read the rows of a watch or force table. |
+| 174 | `tia_create_watch_table` | Watch Tables | `table_name`, `rows`, `group_path` | Create a watch table with rows (nothing is written to a CPU). |
+| 175 | `tia_set_watch_table_rows` | Watch Tables | `kind`, `table_name`, `rows`, `mode` | Replace or extend the rows of a watch or force table (nothing is forced). |
+| 176 | `tia_delete_watch_table` | Watch Tables | `table_name`, `confirm` | Delete a watch table. |
+| 177 | `tia_get_safety_info` | Safety | `plc_name`, `include_blocks` | Read-only F-signatures, runtime groups and safety settings. |
+| 178 | `plc_online_get_diagnostics` | Online PLC | `include_alarms`, `include_memory`, `max_alarms` | Read-only CPU state, cycle time, memory and active alarms. S7CommPlus over TCP/IP, not Openness; not for PLCSIM (Softbus) mode. |
+| 179 | `tia_list_software_units` | Software Units | `plc_name`, `include_content` | List software units and safety units. |
+| 180 | `tia_create_software_unit` | Software Units | `name`, `namespace`, `author` | Create a software unit. |
+| 181 | `tia_update_software_unit` | Software Units | `name`, `new_name`, `add_relations`, `remove_relations` | Change a software unit and its relations. |
+| 182 | `tia_delete_software_unit` | Software Units | `name`, `confirm` | Delete a software unit with its content. |
+| 183 | `vci_list_workspaces` | VCI | `include_status` | List VCI workspaces and the state of mapped objects. |
+| 184 | `vci_create_workspace` | VCI | `name`, `root_path` | Create a VCI workspace. |
+| 185 | `vci_export_object` | VCI | `object_kind`, `object_name`, `workspace`, `relative_folder` | Map an object to a file in a VCI workspace and write it. |
+| 186 | `vci_synchronize` | VCI | `direction`, `objects`, `confirm` | Synchronize differing mapped objects in one direction. |
+| 187 | `vci_delete_workspace` | VCI | `name`, `confirm` | Delete a VCI workspace with its mappings. |
+| 188 | `tia_styleguide_list_rule_sets` | Style Guide | *(none)* | List style guide rule sets of the Test Suite (needs the Test Suite license). |
+| 189 | `tia_styleguide_load_rule_sets` | Style Guide | `file_path`, `overwrite` | Load rule sets from a rule set file (needs the Test Suite license). |
+| 190 | `tia_styleguide_run` | Style Guide | `rule_sets`, `only_problems` | Check the program against style guide rule sets (needs the Test Suite license). |
 
 ---
 
@@ -747,7 +818,7 @@ Open or create your Antigravity MCP configuration file at:
 *(Replace `C:\\path\\to\\TIA-MCP-Server\\release` with your actual absolute path using escaped backslashes `\\`)*.
 
 #### B. Tool Schema Registration (Lazy Loading)
-To enable Antigravity to lazy-load all 153 tools on demand, copy the JSON schemas from the repository's `schemas/` folder into your Antigravity MCP directory:
+To enable Antigravity to lazy-load all 190 tools on demand, copy the JSON schemas from the repository's `schemas/` folder into your Antigravity MCP directory:
 ```powershell
 New-Item -ItemType Directory -Path "$env:USERPROFILE\.gemini\antigravity\mcp\tia-portal-v21" -Force
 Copy-Item -Path ".\schemas\*.json" -Destination "$env:USERPROFILE\.gemini\antigravity\mcp\tia-portal-v21\" -Force
@@ -795,7 +866,7 @@ Launch Claude Code and check registered tools:
 claude
 > /mcp
 ```
-All 153 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appear in the active MCP tools list. You can immediately ask:
+All 190 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appear in the active MCP tools list. You can immediately ask:
 > *"Inspect the device tree of the active PLC and compile the software."*
 
 ---
@@ -813,7 +884,7 @@ All 153 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appe
   }
 }
 ```
-Restart Claude Desktop. The hammer icon (🛠️) in the input bar will display all 153 tools.
+Restart Claude Desktop. The hammer icon (🛠️) in the input bar will display all 190 tools.
 
 ---
 
@@ -883,7 +954,7 @@ Options:
   --pid <pid>                            Attach to specific TIA Portal process ID
   --config <path>, -c <path>             Load specific config.json file
   --test                                 Execute rapid TIA Portal connectivity test
-  --export-schemas [dir]                 Export all 153 MCP tool JSON schemas
+  --export-schemas [dir]                 Export all 190 MCP tool JSON schemas
   --render-hmi INPUT --output OUTPUT     Offline PNG/overlay/layout JSON rendering
     [--screen GROUP/NAME] [--language en-US] [--scale 2]
   --register-whitelist                   Register SHA-256 hash in Siemens AllowList
@@ -906,6 +977,23 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 ---
 
 ## Version History & Bug Fixes
+
+### [v3.0.0] - 2026-12-17
+* 37 new tools, 190 in total (153 in v2.14.1).
+* PLC download, upload and compare: `plc_list_download_targets`, `plc_download`, `plc_compare_online`, `plc_compare`, `plc_upload`. Downloads need `confirm: true`; stopping the CPU, reinitializing data, protection changes and trusting a TLS certificate each need their own flag.
+* PLCSIM Advanced instances and snapshots: `plcsim_create_instance`, `plcsim_set_power`, `plcsim_delete_instance`, `plcsim_archive_storage`, `plcsim_retrieve_storage`.
+* Transactions: project-changing tools run in one TIA Portal transaction each (`tia.useTransactions` in `config.json`, default on).
+* Library operations: `tia_list_library_content`, `tia_instantiate_library_type`, `tia_instantiate_master_copy`, `tia_library_update_check`, `tia_update_project_from_library`.
+* PLC tags: `tia_create_plc_tag`, `tia_update_plc_tag`, `tia_delete_plc_tag`.
+* Watch and force tables (offline only, nothing is modified or forced on a CPU): `tia_list_watch_tables`, `tia_get_watch_table`, `tia_create_watch_table`, `tia_set_watch_table_rows`, `tia_delete_watch_table`.
+* Safety, read-only: `tia_get_safety_info` (F-signatures, runtime groups, settings; new reference `Siemens.Engineering.Safety`).
+* CPU diagnostics, read-only: `plc_online_get_diagnostics`. It uses the S7CommPlus driver over TCP/IP, not Openness, so it does not work with S7-PLCSIM Advanced in PLCSIM (Softbus) mode. Not verified against a CPU yet.
+* Software units: `tia_list_software_units`, `tia_create_software_unit`, `tia_update_software_unit`, `tia_delete_software_unit`.
+* Version Control Interface: `vci_list_workspaces`, `vci_create_workspace`, `vci_export_object`, `vci_synchronize`, `vci_delete_workspace`. `vci_export_object` creates a missing `relative_folder` first; watch tables are not supported by VCI.
+* Style guide checks: `tia_styleguide_list_rule_sets`, `tia_styleguide_load_rule_sets`, `tia_styleguide_run`. They need the TIA Portal Test Suite option package and license. Not verified yet.
+* Test status: all other new tools were tested against S7-PLCSIM Advanced V8 (CPU 1517F). Open: hardware compare (needs two PLCs), upload into an empty project, master copies (none available).
+* Known issues: `tia_delete_watch_table` returns an empty `Transaction` field; `tia_get_plc_tag_info` returns an empty comment for a tag that has one.
+* Updated the reported MCP server version and assembly metadata to v3.0.0.
 
 ### [v2.14.1] - 2026-11-30
 * #14: OB `CyclicTime` and `PhaseOffset` now use the unit of the target CPU. Openness stores them in milliseconds on the classic S7-1200 and in microseconds on S7-1500 and S7-1200 G2; 2.14.0 assumed microseconds everywhere, so on S7-1200 `tia_set_block_attribute` wrote 100000 for 100 ms and TIA rejected it. The CPU family is read from the CPU's order number (the generation digit tells classic S7-1200 from G2). `tia_set_block_attribute` converts `ms`/`us` to that unit and refuses time values when the family cannot be determined; `tia_import_block` warnings and read-back and `tia_get_block_attributes` (`Unit`, `ValueMs`) use the same unit.

@@ -1,0 +1,14 @@
+{
+  "name": "plc_list_download_targets",
+  "description": "Read-only. List the connection paths TIA Portal offers for downloading one PLC: connection modes (e.g. \u0027PN/IE\u0027), PG/PC interfaces with their number (network adapters, \u0027PLCSIM\u0027), and target interfaces of the CPU with their addresses. Use the names with plc_download. Needs an attached TIA Portal with the project open; nothing goes online.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "additionalProperties": false
+  }
+}

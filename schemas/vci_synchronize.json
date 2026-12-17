@@ -1,0 +1,44 @@
+{
+  "name": "vci_synchronize",
+  "description": "Synchronize mapped objects of a VCI workspace that are not equal: \u0027project_to_workspace\u0027 writes the files from the project, \u0027workspace_to_project\u0027 overwrites project objects with the files and needs confirm true (without it only the list of differing objects is shown).",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "direction": {
+        "type": "string",
+        "description": "Synchronization direction.",
+        "enum": [
+          "project_to_workspace",
+          "workspace_to_project"
+        ]
+      },
+      "objects": {
+        "type": "array",
+        "description": "Object names or file names to synchronize. Default: all mapped objects that differ.",
+        "items": {
+          "type": "string",
+          "description": ""
+        }
+      },
+      "workspace": {
+        "type": "string",
+        "description": "Workspace name. Default: the only workspace."
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "Required for workspace_to_project. Default false.",
+        "default": false
+      },
+      "max_objects": {
+        "type": "integer",
+        "description": "Most objects listed in the result. Default 200.",
+        "minimum": 1,
+        "default": 200
+      }
+    },
+    "required": [
+      "direction"
+    ],
+    "additionalProperties": false
+  }
+}

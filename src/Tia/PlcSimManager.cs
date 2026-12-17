@@ -10,7 +10,7 @@ using Siemens.Simatic.Simulation.Runtime;
 
 namespace TiaOpennessMcp.Tia
 {
-    public class PlcSimManager
+    public partial class PlcSimManager
     {
         private static readonly Lazy<PlcSimManager> _lazy = new Lazy<PlcSimManager>(() => new PlcSimManager());
         public static PlcSimManager Instance => _lazy.Value;

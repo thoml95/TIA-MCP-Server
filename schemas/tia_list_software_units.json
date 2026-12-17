@@ -1,0 +1,19 @@
+{
+  "name": "tia_list_software_units",
+  "description": "Read-only. List the software units and safety units of a PLC with namespace, author, comment, relations and the number of blocks, PLC data types and tag tables. Reports Supported false for CPUs without software units.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "include_content": {
+        "type": "boolean",
+        "description": "Also list the names of the blocks, types and tag tables of each unit. Default false.",
+        "default": false
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "additionalProperties": false
+  }
+}

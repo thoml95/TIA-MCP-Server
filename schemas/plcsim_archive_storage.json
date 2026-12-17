@@ -1,0 +1,33 @@
+{
+  "name": "plcsim_archive_storage",
+  "description": "Save the virtual memory card of an S7-PLCSIM Advanced instance (program, hardware configuration and retentive data) to an archive file, as a snapshot to return to with plcsim_retrieve_storage. PLCSIM archives only an instance that is off; for a running instance the call fails unless allow_power_cycle is true. Then the instance is powered off, archived and powered on; if it comes back with an address another running instance uses, its previous IP is set again (or it stays off), and it is set back to RUN if it was running. S7-PLCSIM Advanced V8.0\u002B only (S7-1500 / ET 200SP); standard S7-PLCSIM and S7-1200 simulation are not supported.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "instance_name": {
+        "type": "string",
+        "description": "Registered instance name."
+      },
+      "file_path": {
+        "type": "string",
+        "description": "Absolute path of the archive file to create; the folder must exist and the file must not."
+      },
+      "allow_power_cycle": {
+        "type": "boolean",
+        "description": "Allow powering the instance off and on again when PLCSIM needs it. Default false.",
+        "default": false
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "description": "Timeout for power on/off in milliseconds. Default 60000.",
+        "minimum": 1000,
+        "default": 60000
+      }
+    },
+    "required": [
+      "instance_name",
+      "file_path"
+    ],
+    "additionalProperties": false
+  }
+}

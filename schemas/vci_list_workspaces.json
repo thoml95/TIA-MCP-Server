@@ -1,0 +1,21 @@
+{
+  "name": "vci_list_workspaces",
+  "description": "Read-only. List the Version Control Interface (VCI) workspaces of the project with root folder and mapped objects; with include_status also whether each mapped object equals its file (Equal, Unequal, WorkspaceFileMissing).",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "include_status": {
+        "type": "boolean",
+        "description": "Compare every mapped object with its file. Default false.",
+        "default": false
+      },
+      "max_objects": {
+        "type": "integer",
+        "description": "Most mapped objects listed per workspace. Default 200.",
+        "minimum": 1,
+        "default": 200
+      }
+    },
+    "additionalProperties": false
+  }
+}

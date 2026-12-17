@@ -1,0 +1,103 @@
+{
+  "name": "plc_download",
+  "description": "Download (load) a PLC from the open TIA project to the real CPU or to S7-PLCSIM Advanced, like \u0027Download to device\u0027 in TIA Portal. Without confirm true nothing happens: the tool only resolves and returns the connection path. With confirm true it compiles first (compile_first), then downloads. Every question of TIA\u0027s load preview is answered by a fixed rule and listed in Configurations. Stopping the CPU, reinitializing data blocks or memory, changing the protection level and cancelling active test functions are refused unless the matching allow_/accept_ flag is true; memory reset, selective delete, hardware mismatch, firmware up/downgrade, H systems, block-binding and master-secret passwords and unknown questions are always refused. A refusal cancels the download before anything is loaded (Status \u0027refused\u0027; the Note says which flag would allow it). Status is one of not_confirmed, compile_failed, refused, error, downloaded. This changes a running controller: only call with confirm true when the user asked for this download.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      },
+      "download_mode": {
+        "type": "string",
+        "description": "\u0027software_changes\u0027 (default: only changed software), \u0027software_all\u0027, \u0027hardware\u0027, \u0027hardware_and_software\u0027 (hardware delta, all software) or \u0027hardware_and_software_changes\u0027.",
+        "enum": [
+          "software_changes",
+          "software_all",
+          "hardware",
+          "hardware_and_software",
+          "hardware_and_software_changes"
+        ]
+      },
+      "connection_mode": {
+        "type": "string",
+        "description": "Connection mode as listed by plc_list_download_targets. Default \u0027PN/IE\u0027."
+      },
+      "pc_interface": {
+        "type": "string",
+        "description": "PG/PC interface name as listed by plc_list_download_targets, e.g. the network adapter or \u0027PLCSIM\u0027."
+      },
+      "pc_interface_number": {
+        "type": "integer",
+        "description": "Number of the PG/PC interface as listed by plc_list_download_targets. Default 1.",
+        "minimum": 1,
+        "default": 1
+      },
+      "target_interface": {
+        "type": "string",
+        "description": "Target interface of the CPU; required when the PG/PC interface offers more than one."
+      },
+      "online_address": {
+        "type": "string",
+        "description": "IP address the CPU has online, only when it differs from the address configured in the project."
+      },
+      "target_for_software": {
+        "type": "string",
+        "description": "Answer when TIA asks where the software goes: \u0027auto\u0027 (default: PLCSIM Advanced when the PG/PC interface name contains \u0027PLCSIM\u0027, otherwise the CPU), \u0027cpu\u0027 or \u0027plcsim_advanced\u0027.",
+        "enum": [
+          "auto",
+          "cpu",
+          "plcsim_advanced"
+        ]
+      },
+      "allow_stop": {
+        "type": "boolean",
+        "description": "Allow TIA to put the CPU into STOP (and turn off GRAPH sequences) for the download. Default false.",
+        "default": false
+      },
+      "allow_reinitialize": {
+        "type": "boolean",
+        "description": "Allow reinitializing data blocks (actual and retentive values are reset to start values) or initializing memory. Needs allow_stop too. Default false.",
+        "default": false
+      },
+      "accept_protection_change": {
+        "type": "boolean",
+        "description": "Allow the download to change the CPU protection level. Default false.",
+        "default": false
+      },
+      "accept_test_abort": {
+        "type": "boolean",
+        "description": "Allow cancelling active test and commissioning functions (force, watch/force tables, trace). Default false.",
+        "default": false
+      },
+      "start_after": {
+        "type": "boolean",
+        "description": "Put the CPU back into RUN after the download when TIA asks. Default true.",
+        "default": true
+      },
+      "access_password": {
+        "type": "string",
+        "description": "Optional CPU access-protection password (read or write access level), used only when TIA asks for it."
+      },
+      "compile_first": {
+        "type": "boolean",
+        "description": "Compile the PLC software first and stop on compile errors. Default true.",
+        "default": true
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "Must be true to compile and download. False (default) only resolves the connection path.",
+        "default": false
+      },
+      "trust_certificate": {
+        "type": "boolean",
+        "description": "Trust the TLS certificate of the CPU when TIA Portal cannot verify it (S7-1500 FW 2.9\u002B, typically a CPU not yet in the project). Default false: the call stops and OnlineQuestions shows the certificate (subject, issuer, SHA-1) to check first.",
+        "default": false
+      }
+    },
+    "required": [
+      "pc_interface"
+    ],
+    "additionalProperties": false
+  }
+}

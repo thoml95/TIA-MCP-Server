@@ -1,0 +1,30 @@
+{
+  "name": "tia_get_watch_table",
+  "description": "Read-only. Read the rows of a watch table or of the force table: address or symbol, display format, modify or force value, triggers and comment.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "description": "\u0027watch\u0027 (default) or \u0027force\u0027.",
+        "enum": [
+          "watch",
+          "force"
+        ]
+      },
+      "table_name": {
+        "type": "string",
+        "description": "Watch table name (not needed for the force table)."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Watch table group path, slash-separated. Default: top level."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "additionalProperties": false
+  }
+}

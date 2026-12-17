@@ -1,0 +1,67 @@
+{
+  "name": "tia_update_software_unit",
+  "description": "Change a software unit: name, namespace, author, comment, and add or remove relations to other units, non-unit DBs or technology object DBs. Only the given fields change. Runs as one TIA Portal transaction.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Current unit name."
+      },
+      "new_name": {
+        "type": "string",
+        "description": "New unit name."
+      },
+      "namespace": {
+        "type": "string",
+        "description": "New namespace preset."
+      },
+      "author": {
+        "type": "string",
+        "description": "New author."
+      },
+      "comment": {
+        "type": "string",
+        "description": "New comment in the project\u0027s editing language."
+      },
+      "add_relations": {
+        "type": "array",
+        "description": "Relations to add.",
+        "items": {
+          "type": "object",
+          "description": "",
+          "properties": {
+            "related_object": {
+              "type": "string",
+              "description": "Name of the related unit or DB."
+            },
+            "type": {
+              "type": "string",
+              "description": "\u0027software_unit\u0027 (default), \u0027non_unit_db\u0027 or \u0027technology_object_db\u0027."
+            }
+          },
+          "required": [
+            "related_object"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "remove_relations": {
+        "type": "array",
+        "description": "Names of related objects whose relation is removed.",
+        "items": {
+          "type": "string",
+          "description": ""
+        }
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  }
+}

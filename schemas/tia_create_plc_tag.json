@@ -1,0 +1,55 @@
+{
+  "name": "tia_create_plc_tag",
+  "description": "Create a PLC tag in an existing tag table (PlcTagComposition.Create). PLC tag names must be unique in the PLC; an existing name is refused. Without logical_address TIA Portal keeps the tag without address (allowed for some data types only). Runs as one TIA Portal transaction.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "table_name": {
+        "type": "string",
+        "description": "Tag table that receives the tag, e.g. \u0027Standard-Variablentabelle\u0027."
+      },
+      "tag_name": {
+        "type": "string",
+        "description": "Name of the new tag."
+      },
+      "data_type": {
+        "type": "string",
+        "description": "Data type, e.g. Bool, Int, Real, Word."
+      },
+      "logical_address": {
+        "type": "string",
+        "description": "Address such as %I0.0, %Q4.1, %MW10 or %IW64."
+      },
+      "comment": {
+        "type": "string",
+        "description": "Comment in the project\u0027s editing language."
+      },
+      "external_accessible": {
+        "type": "boolean",
+        "description": "\u0027Accessible from HMI/OPC UA/Web API\u0027. Default: TIA Portal default."
+      },
+      "external_visible": {
+        "type": "boolean",
+        "description": "\u0027Visible in HMI engineering\u0027. Default: TIA Portal default."
+      },
+      "external_writable": {
+        "type": "boolean",
+        "description": "\u0027Writable from HMI/OPC UA/Web API\u0027. Default: TIA Portal default."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Tag table group path, slash-separated. Default: top level."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "required": [
+      "table_name",
+      "tag_name",
+      "data_type"
+    ],
+    "additionalProperties": false
+  }
+}

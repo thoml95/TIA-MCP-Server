@@ -1,0 +1,44 @@
+{
+  "name": "tia_update_project_from_library",
+  "description": "Update the instances in one or more PLCs to the latest released versions of the selected types (UpdateProject), from the project library or a global library (TIA Portal synchronizes a global library into the project library first). Without confirm true nothing is changed. Selection: type_ids and/or folder_path; with neither, all types of the library. A global-library update cancels on structure conflicts and only raises the default version. Runs as one TIA Portal transaction: on an error nothing is kept. Compile afterwards.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "library": {
+        "type": "string",
+        "description": "\u0027project\u0027 (default) for the project library, or the exact name or full file path of a global library (tia_list_global_libraries). A global library that is not open is opened read-only for this call and closed again."
+      },
+      "plc_names": {
+        "type": "array",
+        "description": "Exact PLC software names to update. Default: the only PLC (required when the project has several).",
+        "items": {
+          "type": "string",
+          "description": ""
+        }
+      },
+      "type_ids": {
+        "type": "array",
+        "description": "Library type IDs (GUIDs) to update.",
+        "items": {
+          "type": "string",
+          "description": ""
+        }
+      },
+      "folder_path": {
+        "type": "string",
+        "description": "Type folder in the library whose types are updated, slash-separated."
+      },
+      "delete_unused_versions": {
+        "type": "boolean",
+        "description": "Let TIA Portal delete type versions that are no longer used. Default false.",
+        "default": false
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "Must be true to update. False (default) only resolves the selection.",
+        "default": false
+      }
+    },
+    "additionalProperties": false
+  }
+}

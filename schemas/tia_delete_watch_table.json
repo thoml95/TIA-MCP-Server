@@ -1,0 +1,30 @@
+{
+  "name": "tia_delete_watch_table",
+  "description": "Delete a watch table. Without confirm true nothing is deleted. The force table cannot be deleted. Runs as one TIA Portal transaction.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "table_name": {
+        "type": "string",
+        "description": "Watch table name."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Watch table group path, slash-separated. Default: top level."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "Must be true to delete. Default false.",
+        "default": false
+      }
+    },
+    "required": [
+      "table_name"
+    ],
+    "additionalProperties": false
+  }
+}

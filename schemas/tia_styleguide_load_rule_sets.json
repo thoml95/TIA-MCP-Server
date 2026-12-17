@@ -1,0 +1,22 @@
+{
+  "name": "tia_styleguide_load_rule_sets",
+  "description": "Load style guide rule sets from a rule set file exported from TIA Portal Test Suite into the project. Needs the TIA Portal Test Suite option package and license; without it the call fails with a \u0027not available\u0027 error.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "file_path": {
+        "type": "string",
+        "description": "Absolute path of the rule set file."
+      },
+      "overwrite": {
+        "type": "boolean",
+        "description": "Replace rule sets with the same name. Default false.",
+        "default": false
+      }
+    },
+    "required": [
+      "file_path"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "vci_delete_workspace",
+  "description": "Delete a VCI workspace with all its mappings from the project. Without confirm true nothing is deleted and the workspace is only shown. Project objects and the files in the root folder are kept. Changes the project; save it afterwards.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Workspace name."
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "Must be true to delete. Default false.",
+        "default": false
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  }
+}

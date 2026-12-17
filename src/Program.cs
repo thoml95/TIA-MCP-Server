@@ -130,6 +130,7 @@ namespace TiaOpennessMcp
             }
 
             TiaOpennessMcp.Docs.DocsTools.Configure(config.Docs);
+            TiaOpennessMcp.Tia.TiaManager.Instance.UseProjectTransactions = config.Tia.UseTransactions;
             var toolRegistry = new ToolRegistry();
             HttpMcpServer? httpServer = null;
 

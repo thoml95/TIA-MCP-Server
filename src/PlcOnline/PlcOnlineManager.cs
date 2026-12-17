@@ -82,7 +82,7 @@ namespace TiaOpennessMcp.PlcOnline
                     DisposeQuietly(client);
                     _lastError = $"Connect to {address} failed: {Describe(ex)}";
                     throw new InvalidOperationException(_lastError +
-                        " The PLC must be an S7-1200 or S7-1500 reachable on TCP port 102." +
+                        " The PLC must be an S7-1200 or S7-1500 reachable on TCP port 102; S7-PLCSIM Advanced in PLCSIM (Softbus) mode has no TCP port, switch the instance to a TCP/IP mode." +
                         (string.IsNullOrEmpty(password) ? " If the CPU's access protection requires a password for reading, pass password." : ""), ex);
                 }
                 _client = client;
@@ -339,6 +339,99 @@ namespace TiaOpennessMcp.PlcOnline
                 default:
                     return StripQuality(tag.ToString());
             }
+        }
+
+        /// <summary>
+        /// Read-only diagnostics of the connected CPU: operating state, cycle time, memory usage and the active alarms
+        /// (program alarms and the CPU's system diagnostic alarms). The diagnostic buffer history itself is not exposed by
+        /// the S7CommPlus driver, so it is not part of the result. Each part is read separately; a failing part is reported
+        /// in notes instead of failing the whole call.
+        /// </summary>
+        public object GetDiagnostics(bool includeAlarms, bool includeMemory, int maxAlarms)
+        {
+            if (maxAlarms < 1 || maxAlarms > 1000) throw new ArgumentException("max_alarms must be 1-1000.");
+            lock (_lock)
+            {
+                var client = RequireConnection();
+                var notes = new List<string>();
+                object? state = null, cycle = null, memory = null;
+                List<object>? alarms = null;
+                int? alarmCount = null;
+
+                try
+                {
+                    var s = Run(client.GetCpuStateAsync());
+                    state = new { operatingState = s.OperatingState.ToString(), stateSwitch = s.StateSwitch, isRun = s.IsRun, isStop = s.IsStop };
+                }
+                catch (Exception ex) { notes.Add("Operating state not readable: " + Describe(ex)); }
+
+                try
+                {
+                    var c = Run(client.GetCpuCycleTimeAsync());
+                    cycle = new
+                    {
+                        currentMs = c.CurrentMilliseconds,
+                        shortestMs = c.ShortestMilliseconds,
+                        longestMs = c.LongestMilliseconds,
+                        configuredMinimumMs = c.ConfiguredMinimumMilliseconds,
+                        configuredMaximumMs = c.ConfiguredMaximumMilliseconds
+                    };
+                }
+                catch (Exception ex) { notes.Add("Cycle time not readable: " + Describe(ex)); }
+
+                if (includeMemory)
+                {
+                    try
+                    {
+                        var m = Run(client.GetCpuMemoryUsageAsync());
+                        memory = m.Areas.Select(a => new { name = a.Name, key = a.Key, totalBytes = a.TotalBytes, usedBytes = a.UsedBytes, usedPercent = a.UsedPercent }).ToList();
+                    }
+                    catch (Exception ex) { notes.Add("Memory usage not readable: " + Describe(ex)); }
+                }
+
+                if (includeAlarms)
+                {
+                    try
+                    {
+                        var active = Run(client.GetActiveAlarmsAsync());
+                        alarmCount = active.Count;
+                        alarms = active.Take(maxAlarms).Select(a => (object)new
+                        {
+                            cpuAlarmId = a.CpuAlarmId.ToString(),
+                            messageType = a.MessageType.ToString(),
+                            alarmClass = a.AlarmClassName,
+                            priority = a.HmiInfo?.Priority,
+                            text = a.AlarmTexts?.AlarmText,
+                            infoText = a.AlarmTexts?.Infotext,
+                            raisedAt = FormatTimestamp(a.StateChange?.Timestamp),
+                            acknowledgedAt = FormatTimestamp(a.StateChange?.AckTimestamp)
+                        }).ToList();
+                        if (alarmCount > maxAlarms) notes.Add($"{maxAlarms} of {alarmCount} active alarms listed (max_alarms).");
+                    }
+                    catch (Exception ex) { notes.Add("Active alarms not readable: " + Describe(ex)); }
+                }
+
+                notes.Add("The CPU's diagnostic buffer history is not available over this connection; active alarms include the CPU's current system diagnostic alarms.");
+                return new
+                {
+                    address = _address,
+                    cpu = _cpuInfo == null ? null : new { plcName = _cpuInfo.PlcName, orderNumber = _cpuInfo.CpuMlfb, firmware = _cpuInfo.CpuFirmware?.ToString() },
+                    state,
+                    cycleTime = cycle,
+                    memory,
+                    activeAlarmCount = alarmCount,
+                    activeAlarms = alarms,
+                    notes
+                };
+            }
+        }
+
+        private static string? FormatTimestamp(object? value)
+        {
+            if (value == null) return null;
+            if (value is DateTime dt)
+                return dt.Year < 1990 ? null : dt.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            return Convert.ToString(value, CultureInfo.InvariantCulture);
         }
 
         /// <summary>PlcTag.ToString() prefixes the quality code ("C0: value"); drop it.</summary>

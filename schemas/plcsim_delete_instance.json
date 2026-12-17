@@ -1,0 +1,38 @@
+{
+  "name": "plcsim_delete_instance",
+  "description": "Unregister an S7-PLCSIM Advanced instance. It must be off unless power_off is true. With delete_storage true its storage folder (program and retentive data) is deleted too; save it first with plcsim_archive_storage if it may be needed again. Needs confirm true. S7-PLCSIM Advanced V8.0\u002B only (S7-1500 / ET 200SP); standard S7-PLCSIM and S7-1200 simulation are not supported.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "instance_name": {
+        "type": "string",
+        "description": "Registered instance name."
+      },
+      "power_off": {
+        "type": "boolean",
+        "description": "Power the instance off first when it is running. Default false.",
+        "default": false
+      },
+      "delete_storage": {
+        "type": "boolean",
+        "description": "Also delete the instance storage folder. Default false.",
+        "default": false
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "Must be true; nothing happens otherwise.",
+        "default": false
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "description": "Timeout for power on/off in milliseconds. Default 60000.",
+        "minimum": 1000,
+        "default": 60000
+      }
+    },
+    "required": [
+      "instance_name"
+    ],
+    "additionalProperties": false
+  }
+}

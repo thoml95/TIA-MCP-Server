@@ -1,0 +1,51 @@
+{
+  "name": "vci_export_object",
+  "description": "Map a PLC object (block, PLC data type or tag table) to a file in a VCI workspace and write the file (Workspace.ExportObject). If the object is already mapped, its file is updated from the project instead. Know-how protected or inconsistent objects are refused by TIA Portal; watch tables are not supported by the Version Control Interface.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "object_kind": {
+        "type": "string",
+        "description": "Kind of object.",
+        "enum": [
+          "block",
+          "type",
+          "tag_table"
+        ]
+      },
+      "object_name": {
+        "type": "string",
+        "description": "Object name."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Group of the object, slash-separated. Default: top level."
+      },
+      "workspace": {
+        "type": "string",
+        "description": "Workspace name. Default: the only workspace."
+      },
+      "relative_folder": {
+        "type": "string",
+        "description": "Folder below the workspace root, e.g. \u0027PLC_1/Program blocks\u0027. Default: the root."
+      },
+      "file_name": {
+        "type": "string",
+        "description": "File name without extension. Default: the object name."
+      },
+      "file_format": {
+        "type": "string",
+        "description": "File format as offered by TIA Portal, e.g. SimaticML or Scl. Default: the first supported format."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "required": [
+      "object_kind",
+      "object_name"
+    ],
+    "additionalProperties": false
+  }
+}

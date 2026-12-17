@@ -1,0 +1,22 @@
+{
+  "name": "vci_create_workspace",
+  "description": "Create a VCI workspace in the project that maps objects to files below root_path (the folder is created if missing), e.g. a folder inside a Git repository. Changes the project; save it afterwards.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Workspace name."
+      },
+      "root_path": {
+        "type": "string",
+        "description": "Absolute root folder of the workspace."
+      }
+    },
+    "required": [
+      "name",
+      "root_path"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "tia_get_safety_info",
+  "description": "Read-only. Fail-safe program of an F-CPU in the project: offline collective, software, hardware and communication signatures, runtime groups (F-OB, main safety block, cycle times), safety settings, password and logon state, and optionally the F-signatures of the blocks. Changes nothing, does not log on and does not compile. Openness cannot load F-programs; compare offline with the CPU in TIA Portal.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "include_blocks": {
+        "type": "boolean",
+        "description": "Also list the offline F-signatures of the blocks. Default false.",
+        "default": false
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "additionalProperties": false
+  }
+}

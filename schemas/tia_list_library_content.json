@@ -1,0 +1,33 @@
+{
+  "name": "tia_list_library_content",
+  "description": "Read-only. List the types (with IDs and versions) and the master copies (with folder paths and contents) of the project library or a global library. Use the IDs and paths with tia_instantiate_library_type, tia_instantiate_master_copy and tia_update_project_from_library.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "library": {
+        "type": "string",
+        "description": "\u0027project\u0027 (default) for the project library, or the exact name or full file path of a global library (tia_list_global_libraries). A global library that is not open is opened read-only for this call and closed again."
+      },
+      "kind": {
+        "type": "string",
+        "description": "\u0027all\u0027 (default), \u0027types\u0027 or \u0027master_copies\u0027.",
+        "enum": [
+          "all",
+          "types",
+          "master_copies"
+        ]
+      },
+      "query": {
+        "type": "string",
+        "description": "Optional text the name (or type namespace) must contain, case-insensitive."
+      },
+      "max_entries": {
+        "type": "integer",
+        "description": "Most types and most master copies returned. Default 500.",
+        "minimum": 1,
+        "default": 500
+      }
+    },
+    "additionalProperties": false
+  }
+}

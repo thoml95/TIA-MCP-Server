@@ -1,0 +1,44 @@
+{
+  "name": "plcsim_set_power",
+  "description": "Power an S7-PLCSIM Advanced instance on or off. Powering off ends the simulation like switching off a real CPU; retentive data stays in the instance storage. With state \u0027on\u0027, ip_address sets the address of interface X1 right after power on. In Softbus mode PLCSIM forgets that address at every restart, so pass ip_address each time; if an instance this call switched on comes up with an address another running instance uses, it is powered off again; an instance that was already running only gets a warning. S7-PLCSIM Advanced V8.0\u002B only (S7-1500 / ET 200SP); standard S7-PLCSIM and S7-1200 simulation are not supported.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "instance_name": {
+        "type": "string",
+        "description": "Registered instance name (plcsim_list_instances)."
+      },
+      "state": {
+        "type": "string",
+        "description": "\u0027on\u0027 or \u0027off\u0027.",
+        "enum": [
+          "on",
+          "off"
+        ]
+      },
+      "ip_address": {
+        "type": "string",
+        "description": "IPv4 address for interface X1 (IE1), set right after power on. Must not be used by another running instance."
+      },
+      "subnet_mask": {
+        "type": "string",
+        "description": "Subnet mask with ip_address. Default 255.255.255.0 (ignored in Softbus mode)."
+      },
+      "default_gateway": {
+        "type": "string",
+        "description": "Default gateway with ip_address. Default 0.0.0.0 (ignored in Softbus mode)."
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "description": "Timeout for power on/off in milliseconds. Default 60000.",
+        "minimum": 1000,
+        "default": 60000
+      }
+    },
+    "required": [
+      "instance_name",
+      "state"
+    ],
+    "additionalProperties": false
+  }
+}
