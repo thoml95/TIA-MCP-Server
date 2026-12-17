@@ -1,0 +1,26 @@
+{
+  "name": "tia_delete_software_unit",
+  "description": "Delete a software unit with all its blocks, PLC data types and tag tables. Without confirm true nothing is deleted and the content counts are shown. Runs as one TIA Portal transaction.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Unit name."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "Must be true to delete. Default false.",
+        "default": false
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  }
+}

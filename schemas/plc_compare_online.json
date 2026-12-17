@@ -1,0 +1,63 @@
+{
+  "name": "plc_compare_online",
+  "description": "Read-only for the CPU. Compare the PLC software in the project with the software on the CPU (PlcSoftware.CompareToOnline), like the online/offline comparison in TIA Portal. Use it before plc_download to see which blocks, types and tag tables differ. Goes online when the PLC is offline and goes offline again afterwards unless keep_online is true. When pc_interface is given, that connection path replaces the one set in TIA Portal; without it TIA Portal\u0027s own path is used. Returns Overall, Identical, Counts per state and Differences (Path, LeftName = project, RightName = online, State, Detail). States: ObjectsDifferent, LeftMissing (only online), RightMissing (only in the project), Folder* for folders.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      },
+      "connection_mode": {
+        "type": "string",
+        "description": "Connection mode as listed by plc_list_download_targets. Default \u0027PN/IE\u0027."
+      },
+      "pc_interface": {
+        "type": "string",
+        "description": "PG/PC interface as listed by plc_list_download_targets, e.g. the network adapter or \u0027PLCSIM\u0027. Omit to use the path set in TIA Portal."
+      },
+      "pc_interface_number": {
+        "type": "integer",
+        "description": "Number of the PG/PC interface. Default 1.",
+        "minimum": 1,
+        "default": 1
+      },
+      "target_interface": {
+        "type": "string",
+        "description": "Target interface of the CPU; required when the PG/PC interface offers more than one."
+      },
+      "online_address": {
+        "type": "string",
+        "description": "IP address of the CPU when it differs from the configured one (S7-1200/1500 only). Needs pc_interface."
+      },
+      "keep_online": {
+        "type": "boolean",
+        "description": "Stay online after the comparison. Default false.",
+        "default": false
+      },
+      "trust_certificate": {
+        "type": "boolean",
+        "description": "Trust the TLS certificate of the CPU when TIA Portal cannot verify it (S7-1500 FW 2.9\u002B, typically a CPU not yet in the project). Default false: the call stops and OnlineQuestions shows the certificate (subject, issuer, SHA-1) to check first.",
+        "default": false
+      },
+      "include_identical": {
+        "type": "boolean",
+        "description": "Also list identical objects. Default false (only differences).",
+        "default": false
+      },
+      "max_depth": {
+        "type": "integer",
+        "description": "Deepest level of the result tree that is walked. Default 20.",
+        "minimum": 1,
+        "default": 20
+      },
+      "max_elements": {
+        "type": "integer",
+        "description": "Most entries returned in Differences; Truncated is true when more exist. Default 500.",
+        "minimum": 1,
+        "default": 500
+      }
+    },
+    "additionalProperties": false
+  }
+}

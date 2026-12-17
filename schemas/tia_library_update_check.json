@@ -1,0 +1,19 @@
+{
+  "name": "tia_library_update_check",
+  "description": "Read-only. Ask TIA Portal which instances in the open project are out of date compared with the released versions in the project library or a global library (UpdateCheck), like the update check in the library view. Use it before tia_update_project_from_library. Messages are TIA Portal\u0027s own texts, nested with Depth.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "library": {
+        "type": "string",
+        "description": "\u0027project\u0027 (default) for the project library, or the exact name or full file path of a global library (tia_list_global_libraries). A global library that is not open is opened read-only for this call and closed again."
+      },
+      "include_up_to_date": {
+        "type": "boolean",
+        "description": "Also report instances that are up to date. Default false.",
+        "default": false
+      }
+    },
+    "additionalProperties": false
+  }
+}

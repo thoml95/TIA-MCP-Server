@@ -1,0 +1,43 @@
+{
+  "name": "tia_instantiate_library_type",
+  "description": "Create an instance of a released library type version in a PLC: a block type (FB/FC) goes into a block group, a PLC data type into a type group (CreateFrom). From a global library, TIA Portal first synchronizes the type version into the project library. Without version the default version is used, else the highest released one; versions in work are refused. TIA Portal refuses when an instance of the type already exists in the PLC. Runs as one TIA Portal transaction: on an error nothing is kept.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "library": {
+        "type": "string",
+        "description": "\u0027project\u0027 (default) for the project library, or the exact name or full file path of a global library (tia_list_global_libraries). A global library that is not open is opened read-only for this call and closed again."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      },
+      "type_id": {
+        "type": "string",
+        "description": "Library type ID (GUID) from tia_list_library_content. Preferred over type_name."
+      },
+      "type_name": {
+        "type": "string",
+        "description": "Exact library type name; refused when several types have this name."
+      },
+      "version": {
+        "type": "string",
+        "description": "Version number such as 1.0.2. Default: the default version, else the highest released version."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Target block group (for FB/FC) or PLC data type group, slash-separated, e.g. \u0027Motors/Conveyor\u0027. Default: top level."
+      },
+      "update_paths_mode": {
+        "type": "string",
+        "description": "What to do when the folder paths of dependent types differ: \u0027throw_if_conflict\u0027 (default, cancel), \u0027keep_existing\u0027 (keep the paths in the PLC) or \u0027update_target\u0027 (move to the library paths).",
+        "enum": [
+          "throw_if_conflict",
+          "keep_existing",
+          "update_target"
+        ]
+      }
+    },
+    "additionalProperties": false
+  }
+}

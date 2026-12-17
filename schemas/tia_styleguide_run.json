@@ -1,0 +1,29 @@
+{
+  "name": "tia_styleguide_run",
+  "description": "Check the program against style guide rule sets of TIA Portal Test Suite (RuleSetExecutor.Run) and return the result tree with errors and warnings. Without rule_sets all rule sets of the project are run. Reads the program only. Needs the TIA Portal Test Suite option package and license; without it the call fails with a \u0027not available\u0027 error.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "rule_sets": {
+        "type": "array",
+        "description": "Rule set names. Default: all rule sets.",
+        "items": {
+          "type": "string",
+          "description": ""
+        }
+      },
+      "only_problems": {
+        "type": "boolean",
+        "description": "List only messages with errors or warnings. Default true.",
+        "default": true
+      },
+      "max_messages": {
+        "type": "integer",
+        "description": "Most messages returned. Default 300.",
+        "minimum": 1,
+        "default": 300
+      }
+    },
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "tia_create_software_unit",
+  "description": "Create a software unit in a PLC that supports units. Runs as one TIA Portal transaction.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Name of the new unit."
+      },
+      "namespace": {
+        "type": "string",
+        "description": "Namespace preset of the unit, e.g. \u0027Plant.Conveyor\u0027."
+      },
+      "author": {
+        "type": "string",
+        "description": "Author."
+      },
+      "comment": {
+        "type": "string",
+        "description": "Comment in the project\u0027s editing language."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  }
+}

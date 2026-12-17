@@ -1,0 +1,33 @@
+{
+  "name": "plcsim_retrieve_storage",
+  "description": "Restore the virtual memory card of an S7-PLCSIM Advanced instance from an archive made with plcsim_archive_storage. This replaces the program and the retentive data of the instance. If PLCSIM refuses while the instance is running, the call fails unless allow_power_cycle is true. Then the instance is powered off, restored and powered on; if it comes back with an address another running instance uses, its previous IP is set again (or it stays off), and it is set back to RUN if it was running. S7-PLCSIM Advanced V8.0\u002B only (S7-1500 / ET 200SP); standard S7-PLCSIM and S7-1200 simulation are not supported.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "instance_name": {
+        "type": "string",
+        "description": "Registered instance name."
+      },
+      "file_path": {
+        "type": "string",
+        "description": "Absolute path of the archive file."
+      },
+      "allow_power_cycle": {
+        "type": "boolean",
+        "description": "Allow powering the instance off and on again when PLCSIM needs it. Default false.",
+        "default": false
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "description": "Timeout for power on/off in milliseconds. Default 60000.",
+        "minimum": 1000,
+        "default": 60000
+      }
+    },
+    "required": [
+      "instance_name",
+      "file_path"
+    ],
+    "additionalProperties": false
+  }
+}

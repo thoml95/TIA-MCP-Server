@@ -86,6 +86,8 @@ namespace TiaOpennessMcp.Config
         /// <summary>Obsolete and ignored: pass process_id to tia_connect instead.</summary>
         public int? PreferredProcessId { get; set; } = null;
         public bool KeepAliveConnection { get; set; } = true;
+        /// <summary>Run project-changing tools inside one TIA Portal transaction (one undo step, rollback on error).</summary>
+        public bool UseTransactions { get; set; } = true;
         public string ApiPath { get; set; } = @"C:\Program Files\Siemens\Automation\Portal V21\PublicAPI\V21\net48";
     }
 

@@ -1,0 +1,56 @@
+{
+  "name": "tia_instantiate_master_copy",
+  "description": "Create an object in the project from a master copy of the project library or a global library (CreateFrom): a PLC block, PLC data type, PLC tag table, block/type/tag-table group, a device (station) or a device item (module) in an existing station. The master copy must contain a single object of the matching kind. Existing objects are never replaced: copy_mode \u0027throw_if_exists\u0027 (default) cancels on a name collision, \u0027rename\u0027 lets TIA Portal pick a free name. The PLC must not be online. Runs as one TIA Portal transaction: on an error nothing is kept.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "library": {
+        "type": "string",
+        "description": "\u0027project\u0027 (default) for the project library, or the exact name or full file path of a global library (tia_list_global_libraries). A global library that is not open is opened read-only for this call and closed again."
+      },
+      "master_copy_path": {
+        "type": "string",
+        "description": "Folder path and name of the master copy as listed by tia_list_library_content, e.g. \u0027Motors/Motor_FB\u0027."
+      },
+      "target": {
+        "type": "string",
+        "description": "Kind of object to create.",
+        "enum": [
+          "plc_block",
+          "plc_type",
+          "plc_tag_table",
+          "plc_block_group",
+          "plc_type_group",
+          "plc_tag_table_group",
+          "device",
+          "device_item"
+        ]
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name for plc_* targets; required when the project has several PLCs."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Target group for plc_* targets, slash-separated. Default: top level."
+      },
+      "device_name": {
+        "type": "string",
+        "description": "Station that receives the module, for target \u0027device_item\u0027."
+      },
+      "copy_mode": {
+        "type": "string",
+        "description": "\u0027throw_if_exists\u0027 (default) or \u0027rename\u0027. Not used for device and device_item.",
+        "enum": [
+          "throw_if_exists",
+          "rename"
+        ]
+      }
+    },
+    "required": [
+      "master_copy_path",
+      "target"
+    ],
+    "additionalProperties": false
+  }
+}

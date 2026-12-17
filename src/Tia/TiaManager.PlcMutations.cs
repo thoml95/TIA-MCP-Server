@@ -491,7 +491,7 @@ namespace TiaOpennessMcp.Tia
                 Warnings = new List<string>
                 {
                     "TIA Openness does not expose a stable object ID or revision through the API surface used here.",
-                    "The operation is not transactional; save and reopen is a separate persisted-state verification."
+                    "With transactions on (config.json tia.useTransactions, default) the change is one TIA Portal undo step. It is not saved; save and reopen is a separate persisted-state verification."
                 }
             };
         }

@@ -1,0 +1,42 @@
+{
+  "name": "plc_upload",
+  "description": "Upload a station (hardware, software and files) from a CPU into the open project as a new station, like \u0027Upload device as new station\u0027 in TIA Portal. The CPU is only read. Without pc_interface the tool only lists the connection modes and PG/PC interfaces and does nothing. Use it to secure the state of a CPU before plc_download. The new station is not saved; call tia_save_project afterwards. TIA Portal refuses the upload when the project already has a station or CPU with the same names (e.g. uploading the CPU of this project into the same project); use another project then. Password questions are answered only with access_password; unknown questions cancel the upload. Status is paths_listed, refused, error or uploaded.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "connection_mode": {
+        "type": "string",
+        "description": "Connection mode. Default \u0027PN/IE\u0027."
+      },
+      "pc_interface": {
+        "type": "string",
+        "description": "PG/PC interface (network adapter or \u0027PLCSIM\u0027). Omit to list the available ones."
+      },
+      "pc_interface_number": {
+        "type": "integer",
+        "description": "Number of the PG/PC interface. Default 1.",
+        "minimum": 1,
+        "default": 1
+      },
+      "address": {
+        "type": "string",
+        "description": "IP address of the CPU to upload. Required with pc_interface."
+      },
+      "access_password": {
+        "type": "string",
+        "description": "Optional CPU read-access password, used only when the CPU asks for it."
+      },
+      "upload_missing_products": {
+        "type": "boolean",
+        "description": "When TIA asks about products missing in this installation, try to upload anyway. Default true.",
+        "default": true
+      },
+      "trust_certificate": {
+        "type": "boolean",
+        "description": "Trust the TLS certificate of the CPU when TIA Portal cannot verify it (S7-1500 FW 2.9\u002B, typically a CPU not yet in the project). Default false: the call stops and OnlineQuestions shows the certificate (subject, issuer, SHA-1) to check first.",
+        "default": false
+      }
+    },
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "name": "tia_create_watch_table",
+  "description": "Create a watch table, optionally with rows, e.g. the tags needed for a commissioning test. Rows are imported as SimaticML. Modify values are only stored in the project: the \u0027Modify\u0027 check box is an online state and nothing is written to a CPU. Runs as one TIA Portal transaction.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "table_name": {
+        "type": "string",
+        "description": "Name of the new watch table."
+      },
+      "rows": {
+        "type": "array",
+        "description": "Rows in order. Default: empty table.",
+        "items": {
+          "type": "object",
+          "description": "",
+          "properties": {
+            "address": {
+              "type": "string",
+              "description": "Absolute address such as %M0.0, %IW64 or %I0.0:P (peripheral), or a symbolic name such as \"Motor\".Start or Tag_1."
+            },
+            "display_format": {
+              "type": "string",
+              "description": "Display format, e.g. Bool, DEC_signed, DEC_unsigned, Hex, Bin, Float, Character, String, Time, DATE_AND_TIME. Default: chosen by TIA Portal."
+            },
+            "modify_value": {
+              "type": "string",
+              "description": "Watch tables only: modify value, e.g. TRUE or 42. Stored only; nothing is written to a CPU."
+            },
+            "force_value": {
+              "type": "string",
+              "description": "Force table only: force value. Stored only; nothing is forced."
+            },
+            "monitor_trigger": {
+              "type": "string",
+              "description": "Permanent, PermanentAtStart, OnceOnlyAtStart, PermanentAtEnd, OnceOnlyAtEnd, PermanentAtStop or OnceOnlyAtStop."
+            },
+            "modify_trigger": {
+              "type": "string",
+              "description": "Watch tables only: trigger for modify, same values as monitor_trigger."
+            },
+            "comment": {
+              "type": "string",
+              "description": "Row comment in the project\u0027s editing language."
+            }
+          },
+          "required": [
+            "address"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Watch table group path, slash-separated. Default: top level."
+      },
+      "create_groups": {
+        "type": "boolean",
+        "description": "Create missing groups of group_path. Default false.",
+        "default": false
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "required": [
+      "table_name"
+    ],
+    "additionalProperties": false
+  }
+}

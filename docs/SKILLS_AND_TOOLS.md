@@ -1,7 +1,7 @@
 # Siemens TIA Portal V21 Openness MCP Server
 ## Complete Skills & Tools Reference Manual
 
-**Version:** 2.14.1
+**Version:** 3.0.0
 **Target Platform:** Siemens TIA Portal V21 (PublicAPI .NET Framework 4.8 x64)  
 **Supported Transports:** HTTP JSON-RPC 2.0, Server-Sent Events (SSE), stdio MCP  
 **Default Endpoints:** `http://localhost:5001/mcp`, `http://localhost:5001/sse`, `http://localhost:5001/status`
@@ -145,7 +145,11 @@ The `tia-portal-openness` skill instructs AI agents on standard operating proced
 
 ---
 
-## 4. Complete Tool Reference (153 Tools)
+## 4. Complete Tool Reference (153 of 190 Tools)
+
+> This chapter covers the 153 tools of v2.14.x. The 37 tools added in v3.0.0 (PLC download, upload and compare,
+> PLCSIM Advanced instances, library operations, PLC tags, watch and force tables, safety info, CPU diagnostics,
+> software units, VCI and style guide checks) are described in [TOOLS_REFERENCE.md](TOOLS_REFERENCE.md), categories 13-19.
 
 ---
 

@@ -1,0 +1,14 @@
+{
+  "name": "tia_list_watch_tables",
+  "description": "Read-only. List the watch tables (with group paths) and the force table of a PLC with their row counts.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "additionalProperties": false
+  }
+}

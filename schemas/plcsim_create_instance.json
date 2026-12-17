@@ -1,0 +1,48 @@
+{
+  "name": "plcsim_create_instance",
+  "description": "Register a new S7-PLCSIM Advanced instance and power it on (power_on). TIA Portal then reaches it through the PG/PC interface \u0027PLCSIM\u0027 (network mode Softbus) or the PLCSIM virtual Ethernet adapter (TCP/IP), so plc_download can load it. Fails when the name is already registered. A new instance starts with a default address (often 192.168.0.1); pass ip_address to give it its own. If its address is already used by a running instance and no ip_address was given, it is powered off again and Warnings says so, because TIA Portal could otherwise reach the wrong instance. S7-PLCSIM Advanced V8.0\u002B only (S7-1500 / ET 200SP); standard S7-PLCSIM and S7-1200 simulation are not supported.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "instance_name": {
+        "type": "string",
+        "description": "Name of the new instance, e.g. the PLC name in the project."
+      },
+      "cpu_type": {
+        "type": "string",
+        "description": "ECPUType value, e.g. \u0027CPU1500_Unspecified\u0027 (default), \u0027CPU1516F\u0027, \u0027ET200SP_Unspecified\u0027. Ignored when article_number is given."
+      },
+      "article_number": {
+        "type": "string",
+        "description": "Optional article number of the CPU (e.g. \u00276ES7 516-3AN02-0AB0\u0027) instead of cpu_type."
+      },
+      "power_on": {
+        "type": "boolean",
+        "description": "Power the instance on after registering. Default true.",
+        "default": true
+      },
+      "ip_address": {
+        "type": "string",
+        "description": "IPv4 address for interface X1 (IE1), set right after power on. Must not be used by another running instance."
+      },
+      "subnet_mask": {
+        "type": "string",
+        "description": "Subnet mask with ip_address. Default 255.255.255.0 (ignored in Softbus mode)."
+      },
+      "default_gateway": {
+        "type": "string",
+        "description": "Default gateway with ip_address. Default 0.0.0.0 (ignored in Softbus mode)."
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "description": "Timeout for power on/off in milliseconds. Default 60000.",
+        "minimum": 1000,
+        "default": 60000
+      }
+    },
+    "required": [
+      "instance_name"
+    ],
+    "additionalProperties": false
+  }
+}

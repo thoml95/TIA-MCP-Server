@@ -9,6 +9,7 @@
   },
   "tia": {
     "keepAliveConnection": true,
+    "useTransactions": true,
     "apiPath": "C:\\Program Files\\Siemens\\Automation\\Portal V21\\PublicAPI\\V21\\net48"
   }
 }

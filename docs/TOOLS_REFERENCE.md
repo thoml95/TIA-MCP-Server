@@ -1,5 +1,5 @@
 # Siemens TIA Portal V21 Openness MCP Server
-## Complete Tools Reference Dictionary (153 Tools)
+## Complete Tools Reference Dictionary (190 Tools)
 
 **Protocol Specification:** Model Context Protocol (MCP) JSON-RPC 2.0  
 **Transport Binding:** HTTP (`POST /mcp`), SSE (`GET /sse`), stdio  
@@ -24,6 +24,13 @@
 | **10** | [Online PLC Values](#category-10-online-plc-values-6-tools) | 6 | `plc_online_connect`, `plc_online_get_status`, `plc_online_disconnect`, `plc_online_list_datablocks`, `plc_online_browse`, `plc_online_read_tags` |
 | **11** | [Hardware Configuration, Networks & Project Backup](#category-11-hardware-configuration-networks--project-backup-19-tools) | 19 | `tia_find_module_types`, `tia_create_device`, `tia_list_plug_locations`, `tia_plug_module`, `tia_delete_hardware`, `tia_rename_hardware`, `tia_get_io_addresses`, `tia_list_network`, `tia_create_subnet`, `tia_connect_to_subnet`, `tia_create_io_system`, `tia_connect_to_io_system`, `tia_set_network_node`, `tia_export_aml`, `tia_import_aml`, `tia_export_project_files`, `tia_archive_project`, `tia_retrieve_project`, `tia_export_cross_references` |
 | **12** | [Technology Objects](#category-12-technology-objects-4-tools) | 4 | `tia_list_technology_objects`, `tia_get_technology_object_parameters`, `tia_create_technology_object`, `tia_set_technology_object_parameters` |
+| **13** | [PLC Download, Upload & Compare](#category-13-plc-download-upload--compare-5-tools) | 5 | `plc_list_download_targets`, `plc_download`, `plc_compare_online`, `plc_compare`, `plc_upload` |
+| **14** | [PLCSIM Advanced Instances](#category-14-plcsim-advanced-instances-5-tools) | 5 | `plcsim_create_instance`, `plcsim_set_power`, `plcsim_delete_instance`, `plcsim_archive_storage`, `plcsim_retrieve_storage` |
+| **15** | [Library Operations](#category-15-library-operations-5-tools) | 5 | `tia_list_library_content`, `tia_instantiate_library_type`, `tia_instantiate_master_copy`, `tia_library_update_check`, `tia_update_project_from_library` |
+| **16** | [PLC Tags, Watch & Force Tables](#category-16-plc-tags-watch--force-tables-8-tools) | 8 | `tia_create_plc_tag`, `tia_update_plc_tag`, `tia_delete_plc_tag`, `tia_list_watch_tables`, `tia_get_watch_table`, `tia_create_watch_table`, `tia_set_watch_table_rows`, `tia_delete_watch_table` |
+| **17** | [Safety & CPU Diagnostics (read-only)](#category-17-safety--cpu-diagnostics-read-only-2-tools) | 2 | `tia_get_safety_info`, `plc_online_get_diagnostics` |
+| **18** | [Software Units & Version Control Interface](#category-18-software-units--version-control-interface-9-tools) | 9 | `tia_list_software_units`, `tia_create_software_unit`, `tia_update_software_unit`, `tia_delete_software_unit`, `vci_list_workspaces`, `vci_create_workspace`, `vci_export_object`, `vci_synchronize`, `vci_delete_workspace` |
+| **19** | [Style Guide Checks (Test Suite)](#category-19-style-guide-checks-test-suite-3-tools) | 3 | `tia_styleguide_list_rule_sets`, `tia_styleguide_load_rule_sets`, `tia_styleguide_run` |
 
 ## MCP Documentation Resources
 
@@ -2088,6 +2095,8 @@ is closed by `plc_online_disconnect`, by connecting to a different address, or
 when the server stops.
 
 ### `plc_online_connect`
+- **Transport:** S7CommPlus over TCP port 102 (S7CommPlusDriver), not TIA Portal Openness. Works with a real CPU or
+  S7-PLCSIM Advanced in a TCP/IP mode. An instance in PLCSIM (Softbus) mode has no TCP port: the connect times out.
 - **Parameters:** `address` (required, IP or host name); optional `password`,
   `username` (CPUs with user management), `timeout_ms` (1000-60000, default
   8000), `security_mode` (`auto`, `tls`, `legacy`).
@@ -2324,3 +2333,354 @@ been run against a live TIA Portal.
   ```
   Check the parameter names with `tia_get_technology_object_parameters` first; the names in this example are not
   verified for PID_Temp V1.1.
+
+---
+
+## Category 13: PLC Download, Upload & Compare (5 Tools)
+
+Downloads ("Load to device") go through the Openness `DownloadProvider` of the CPU device item. TIA Portal must be
+attached with the project open. These tools change a running controller only when `plc_download` is called with
+`confirm: true`.
+
+### `plc_list_download_targets`
+- **Description:** Read-only. Lists the connection paths TIA Portal offers for one PLC, as in the *Extended download*
+  dialog. Nothing goes online.
+- **Parameters:**
+  | Parameter | Type | Required | Default | Description |
+  | :--- | :---: | :---: | :---: | :--- |
+  | `plc_name` | string | No | null | Exact PLC software name; required when the project has several PLCs. |
+- **Returns:** `PlcName`, `DeviceName`, `DeviceItemName`, `IsConfigured`, and `Modes[]` → `PcInterfaces[]` (`Name`,
+  `Number`) → `TargetInterfaces[]` (`Name`, `Addresses[]`).
+
+### `plc_download`
+- **Description:** Compiles (optional) and downloads one PLC to the real CPU or to S7-PLCSIM Advanced.
+- **Parameters:**
+  | Parameter | Type | Required | Default | Description |
+  | :--- | :---: | :---: | :---: | :--- |
+  | `pc_interface` | string | **Yes** | — | PG/PC interface name from `plc_list_download_targets` (network adapter or `PLCSIM`). |
+  | `plc_name` | string | No | null | Exact PLC software name; required when the project has several PLCs. |
+  | `download_mode` | string | No | `"software_changes"` | `software_changes`, `software_all`, `hardware`, `hardware_and_software`, `hardware_and_software_changes`. |
+  | `connection_mode` | string | No | `"PN/IE"` | Connection mode from `plc_list_download_targets`. |
+  | `pc_interface_number` | integer | No | `1` | Number of the PG/PC interface. |
+  | `target_interface` | string | No | null | Required when the PG/PC interface offers more than one target. |
+  | `online_address` | string | No | null | Online IP of the CPU when it differs from the configured one. |
+  | `target_for_software` | string | No | `"auto"` | `auto` (PLCSIM Advanced if the PG/PC interface name contains `PLCSIM`), `cpu`, `plcsim_advanced`. |
+  | `allow_stop` | boolean | No | `false` | Allow STOP of the CPU and turning off GRAPH sequences. |
+  | `allow_reinitialize` | boolean | No | `false` | Allow reinitializing data blocks or memory (actual and retentive values are lost). Needs `allow_stop`. |
+  | `accept_protection_change` | boolean | No | `false` | Allow the download to change the CPU protection level. |
+  | `accept_test_abort` | boolean | No | `false` | Allow cancelling force, watch/force tables and trace. |
+  | `start_after` | boolean | No | `true` | Put the CPU back into RUN after the download. |
+  | `access_password` | string | No | null | CPU access-protection password, used only when TIA asks for it. |
+  | `compile_first` | boolean | No | `true` | Compile first; stop with `compile_failed` on errors. |
+  | `confirm` | boolean | No | `false` | Must be `true` to compile and download. Otherwise only the connection path is resolved. |
+  | `trust_certificate` | boolean | No | `false` | Trust the CPU's TLS certificate when TIA Portal cannot verify it (S7-1500 FW 2.9+, usually a CPU not yet in the project). Without it the call stops and `OnlineQuestions` shows subject, issuer and SHA-1 thumbprint to check. |
+- **Load-preview rules:** every question TIA asks is answered by a fixed rule and listed in `Configurations` (`Phase`,
+  `Type`, `Message`, `Action`).
+  | Question | Answer |
+  | :--- | :--- |
+  | `ConsistentBlocksDownload`, `AllBlocksDownload`, `AlarmTextLibrariesDownload`, `CheckBeforeDownload`, `OverwriteTargetLanguages` | Accepted (needed for any consistent download). |
+  | `LoadIdentificationData` | `LoadNothing`. |
+  | `UserManagementDownload` | `KeepOnlineUserManagementData`. |
+  | `TargetForSoftware` | From `target_for_software`. |
+  | `DataBlockReinitializationOrKeepActualValues` | `KeepActualValues`, or `StopPlcAndReinitialize` with `allow_reinitialize` and `allow_stop`. |
+  | `StopModules`, `TurnOffSequence` | Only with `allow_stop`. |
+  | `DataBlockReinitialization`, `InitializeMemory` | Only with `allow_reinitialize` (and `allow_stop` for data blocks). |
+  | `ProtectionLevelChanged` | Only with `accept_protection_change`. |
+  | `ActiveTestCanBeAborted`, `ActiveTestCanPreventDownload` | Only with `accept_test_abort`. |
+  | `OverwriteSystemData`, `ExpandDownload` | Only when `download_mode` includes hardware. |
+  | `ModuleReadAccessPassword`, `ModuleWriteAccessPassword` | Only with `access_password`. |
+  | Web applications | Download/update checked; deleting an online web application unchecked. |
+  | `ResetModule`, `SelectiveDeleteDownload`, `OverwriteOnMemoryCard`, `DifferentTargetConfiguration`, `UpgradeTargetDevice`, `DowngradeTargetDevice`, H-system questions, `BlockBindingPassword`, `PlcMasterSecretPassword`, HMI parts, unknown questions | Always refused. |
+  | After the download: `StartModules` | `StartModule` when `start_after`, else `NoAction`. `WaitOnReboot` → `Wait`. |
+- A refusal throws inside the pre-download delegate, which cancels the download before anything is loaded. The tool
+  stops at the first refused question, so a second refusal can follow after the caller allows the first.
+- **Fail-safe CPUs:** TIA Portal does not allow loading fail-safe (F) data through Openness ("Laden oder Überladen
+  fehlersicherer Daten mit Openness ist nicht erlaubt"). On an F-CPU only changes to the standard program can be
+  downloaded with this tool; a download that includes the safety program, or a complete software download, must be
+  done in TIA Portal. The tool reports TIA Portal's message with `Status: error`; nothing is loaded.
+- **Returns:** `Status` (`not_confirmed`, `compile_failed`, `refused`, `error`, `downloaded`), the resolved connection
+  path, `Allowed`, `Compilation`, `State`, `ErrorCount`, `WarningCount`, `Configurations`, `Messages` (nested download
+  messages with `Depth`) and a `Note`. `isError` is true for `compile_failed`, `refused` and `error`.
+- **Sample Invocation (PLCSIM Advanced):**
+  ```json
+  { "plc_name": "PLC_1", "pc_interface": "PLCSIM", "download_mode": "software_all", "allow_stop": true, "confirm": true }
+  ```
+
+### `plc_compare_online`
+- **Description:** Compares the PLC software in the project with the software on the CPU
+  (`PlcSoftware.CompareToOnline`), like the online/offline comparison in TIA Portal. The CPU is only read. Use it before
+  `plc_download` to see what would change.
+- Goes online when the PLC is offline (`OnlineProvider.GoOnline`) and offline again afterwards unless `keep_online` is
+  true. With `pc_interface` that connection path is applied first (`ConnectionConfiguration.ApplyConfiguration`) and
+  replaces the path set in TIA Portal; without it TIA Portal's own path is used and must be set.
+- **Parameters:**
+  | Parameter | Type | Required | Default | Description |
+  | :--- | :---: | :---: | :---: | :--- |
+  | `plc_name` | string | No | null | Exact PLC software name; required when the project has several PLCs. |
+  | `connection_mode` | string | No | `"PN/IE"` | Connection mode from `plc_list_download_targets`. |
+  | `pc_interface` | string | No | null | PG/PC interface (network adapter or `PLCSIM`). Omit to use the path set in TIA Portal. |
+  | `pc_interface_number` | integer | No | `1` | Number of the PG/PC interface. |
+  | `target_interface` | string | No | null | Required when the PG/PC interface offers more than one target. |
+  | `online_address` | string | No | null | Online IP when it differs from the configured one (S7-1200/1500); needs `pc_interface`. |
+  | `keep_online` | boolean | No | `false` | Stay online after the comparison. |
+  | `trust_certificate` | boolean | No | `false` | Trust the CPU's TLS certificate when TIA Portal cannot verify it (S7-1500 FW 2.9+, usually a CPU not yet in the project). Without it the call stops and `OnlineQuestions` shows subject, issuer and SHA-1 thumbprint to check. |
+  | `include_identical` | boolean | No | `false` | Also list identical objects. |
+  | `max_depth` | integer | No | `20` | Deepest level of the result tree that is walked. |
+  | `max_elements` | integer | No | `500` | Most entries in `Differences`; `Truncated` is true when more exist. |
+- **Returns:** `Kind`, `Left` (project), `Right` (online), `ConnectionPath`, `OnlineStateBefore`/`OnlineStateAfter`,
+  `Overall`, `Identical`, `Counts` per state, `Differences[]` (`Depth`, `Path`, `LeftName`, `RightName`, `State`,
+  `Detail`), `Truncated`, `Warnings`, `OnlineQuestions`. States: `ObjectsDifferent`, `LeftMissing` (only online), `RightMissing` (only in
+  the project), `FolderContentsDifferent`, `FolderContainsDifferencesOwnStateDifferent`,
+  `FolderContentEqualOwnStateDifferent`; identical states are left out unless `include_identical` is true.
+
+### `plc_compare`
+- **Description:** Read-only offline comparison. Software of a PLC against another PLC or the project library
+  (`PlcSoftware.CompareTo`), or the station hardware against another PLC's station (`HardwareObject.CompareTo`).
+- **Parameters:** `plc_name` (left side), `compare_with` (`plc` default, or `project_library`), `other_plc_name`
+  (right side, required for `plc`), `scope` (`software` default, or `hardware` with `compare_with: plc`),
+  `include_identical`, `max_depth`, `max_elements` as above.
+- **Returns:** Same report as `plc_compare_online`.
+
+### `plc_upload`
+- **Description:** Uploads a station (hardware, software and files) from a CPU into the project as a new station
+  (`StationUploadProvider.StationUpload`). The CPU is only read. The new station is not saved: call `tia_save_project`.
+- **Parameters:**
+  | Parameter | Type | Required | Default | Description |
+  | :--- | :---: | :---: | :---: | :--- |
+  | `connection_mode` | string | No | `"PN/IE"` | Connection mode. |
+  | `pc_interface` | string | No | null | PG/PC interface. Omit to only list the modes and PG/PC interfaces (`Status: paths_listed`). |
+  | `pc_interface_number` | integer | No | `1` | Number of the PG/PC interface. |
+  | `address` | string | With `pc_interface` | null | IP address of the CPU. |
+  | `access_password` | string | No | null | CPU read-access password, used only when the CPU asks for it. |
+  | `upload_missing_products` | boolean | No | `true` | Answer `UploadMissingProducts` with `TryUpload` (else `NoAction`). |
+  | `trust_certificate` | boolean | No | `false` | Trust the CPU's TLS certificate when TIA Portal cannot verify it (S7-1500 FW 2.9+, usually a CPU not yet in the project). Without it the call stops and `OnlineQuestions` shows subject, issuer and SHA-1 thumbprint to check. |
+- Password questions without `access_password` and unknown questions cancel the upload (`Status: refused`); the
+  project stays unchanged.
+- **Returns:** `Status` (`paths_listed`, `refused`, `error`, `uploaded`), `ConnectionPath`, `State`, `ErrorCount`,
+  `WarningCount`, `UploadedStation`, `DeviceItems`, `Configurations`, `Messages`, `AvailableModes`, `OnlineQuestions`,
+  `Note`. A CPU that is not in the project yet usually needs `trust_certificate: true`, because TIA Portal cannot
+  verify its certificate; the first call without it stops with `Status: refused` and lists the certificate.
+- TIA Portal refuses the upload when the project already contains a station with the same name ("Der Name des
+  Geräts … wird im Projekt bereits verwendet") or a CPU with the same name. Uploading the CPU of the open project into
+  the same project therefore fails; upload it into another (for example an empty) project.
+- With "certificate not matching" TIA Portal passes no certificate data to Openness, so `Certificates` stays empty;
+  `trust_certificate: true` then trusts the connection without a fingerprint to check.
+
+---
+
+## Category 14: PLCSIM Advanced Instances (5 Tools)
+
+Life cycle of S7-PLCSIM Advanced instances through the Runtime API (V8.0+). They work on registered instances by
+name, independent of `plcsim_connect`. A new instance is reached from TIA Portal through the PG/PC interface `PLCSIM`
+(network mode Softbus) or the PLCSIM virtual Ethernet adapter (TCP/IP); the results report `NetworkMode`.
+
+### `plcsim_create_instance`
+- Registers an instance (`RegisterInstance(cpu_type, name)` or `RegisterInstance(article_number, name)`) and powers it
+  on unless `power_on` is false. Fails when the name is already registered.
+- **Parameters:** `instance_name` (required), `cpu_type` (`ECPUType`, default `CPU1500_Unspecified`),
+  `article_number`, `power_on` (default `true`), `ip_address`, `subnet_mask` (default `255.255.255.0`),
+  `default_gateway` (default `0.0.0.0`), `timeout_ms` (default `60000`).
+- A new instance starts with a default address, often 192.168.0.1. `ip_address` sets interface X1 (`SetIPSuite`,
+  interface ID 0) right after power on and is refused when a running instance already uses it. Without `ip_address`, a
+  new instance whose address is already used by a running instance is powered off again (`Warnings`), because TIA
+  Portal could otherwise reach the wrong instance.
+
+### `plcsim_set_power`
+- Powers an instance on or off. **Parameters:** `instance_name`, `state` (`on`/`off`), `ip_address`, `subnet_mask`,
+  `default_gateway` (only with `on`), `timeout_ms`.
+- In Softbus mode PLCSIM forgets an address set with `SetIPSuite` at every restart, so pass `ip_address` each time.
+  An instance this call switched on that comes up with an address of another running instance is powered off again;
+  an instance that was already running only gets a warning.
+
+### `plcsim_delete_instance`
+- Unregisters an instance. **Parameters:** `instance_name`, `power_off` (power off first when running, default
+  `false`), `delete_storage` (delete the storage folder too, default `false`), `confirm` (must be `true`), `timeout_ms`.
+
+### `plcsim_archive_storage`
+- Saves the virtual memory card (program, hardware configuration, retentive data) to an archive file
+  (`IInstance.ArchiveStorage`), as a snapshot for repeatable tests.
+- **Parameters:** `instance_name`, `file_path` (absolute; folder must exist, file must not), `allow_power_cycle`
+  (default `false`), `timeout_ms`.
+- PLCSIM Advanced archives only an instance that is off (and was powered on at least once). For a running instance
+  the call fails unless `allow_power_cycle` is true; then the instance is powered off, archived, powered on and set
+  back to RUN if it was running. If it comes back with the address of another running instance (PLCSIM resets the
+  address at restart in Softbus mode), its previous IP is set again; if that is not possible it stays off.
+  `Actions` lists what happened.
+
+### `plcsim_retrieve_storage`
+- Restores the virtual memory card from an archive (`IInstance.RetrieveStorage`); replaces program and retentive data.
+- **Parameters and power cycle:** as `plcsim_archive_storage`; `file_path` must exist.
+
+**Sample loop:** `plcsim_create_instance` → `plc_download` (`pc_interface: "PLCSIM"`, `allow_stop: true`,
+`confirm: true`) → `plcsim_archive_storage` → `plcsim_connect` + `plcsim_run_sequence` →
+`plcsim_retrieve_storage` to start the next run from the same state.
+
+---
+
+## Category 15: Library Operations (5 Tools)
+
+`library` selects the library in all five tools: `project` (default) for the project library, or the exact name or
+full file path of a global library (`tia_list_global_libraries`). A global library that is not open is opened
+read-only for the call and closed again. Opening a library is not allowed inside a TIA Portal transaction, so the
+changing tools open the library first and then run their project changes as one transaction (one undo step, nothing
+kept on an error).
+
+### `tia_list_library_content`
+- Read-only. Lists types (`Id`, `Name`, `Namespace`, `FolderPath`, `TypeKind`, `Versions[]` with `Id`, `Version`,
+  `State` (`Committed` = released, `InWork`), `IsDefault`) and master copies (`Name`, `Path`, `Author`, `Contents`).
+- **Parameters:** `library`, `kind` (`all` default, `types`, `master_copies`), `query`, `max_entries` (default `500`).
+
+### `tia_instantiate_library_type`
+- Creates an instance of a released type version in a PLC (`PlcBlockComposition.CreateFrom` for FB/FC,
+  `PlcTypeComposition.CreateFrom` for PLC data types). From a global library TIA Portal first synchronizes the
+  version into the project library.
+- **Parameters:** `library`, `plc_name`, `type_id` (preferred) or `type_name`, `version` (default: default version,
+  else highest released), `group_path` (target block or type group), `update_paths_mode` (`throw_if_conflict`
+  default, `keep_existing`, `update_target`).
+- Versions in work are refused. TIA Portal refuses when an instance of the type version already exists in the PLC.
+- **Returns:** `Library`, `PlcName`, `Source`, `SourceId`, `GroupPath`, `CreatedName`, `CreatedKind`,
+  `CreatedNumber`, `Transaction`, `Notes`.
+
+### `tia_instantiate_master_copy`
+- Creates one object from a master copy (`CreateFrom`). **Parameters:** `library`, `master_copy_path` (required,
+  folder path and name), `target` (required: `plc_block`, `plc_type`, `plc_tag_table`, `plc_block_group`,
+  `plc_type_group`, `plc_tag_table_group`, `device`, `device_item`), `plc_name`, `group_path`, `device_name` (for
+  `device_item`), `copy_mode` (`throw_if_exists` default, `rename`; replacing existing objects is not offered).
+- The master copy must hold a single object of the matching kind; the PLC must not be online.
+
+### `tia_library_update_check`
+- Read-only preview (`ILibrary.UpdateCheck`): which instances in the open project are out of date compared with the
+  released versions in the library. **Parameters:** `library`, `include_up_to_date` (default `false`).
+- **Returns:** `Messages[]` with TIA Portal's texts (`Depth`, `Description`, `Parts`).
+
+### `tia_update_project_from_library`
+- Updates instances in PLCs to the latest released versions (`UpdateProject`). Without `confirm: true` nothing is
+  changed. **Parameters:** `library`, `plc_names` (default: the only PLC), `type_ids`, `folder_path` (neither: all
+  types), `delete_unused_versions` (default `false`), `confirm`.
+- From a global library: `ForceUpdateMode.SetOnlyHigherUpdatedVersionAsDefault` and
+  `StructureConflictResolutionMode.CancelIfStructureConflicts`. Compile afterwards.
+
+## Category 16: PLC Tags, Watch & Force Tables (8 Tools)
+
+### `tia_create_plc_tag` / `tia_update_plc_tag` / `tia_delete_plc_tag`
+- Create, change or delete single PLC tags (`PlcTagComposition.Create`, `PlcTag` properties, `PlcTag.Delete`).
+- **Parameters:** `tag_name`, `table_name` (required for create; for update/delete it is optional and the tag is
+  searched in all tag tables), `group_path`, `plc_name`, `data_type`, `logical_address`, `comment` (editing
+  language), `external_accessible`, `external_visible`, `external_writable`; update also `new_name`; delete `confirm`.
+- Tag names are unique per PLC; an existing name is refused. Changing type or address can make blocks inconsistent;
+  compile afterwards. **Returns:** `Status`, `PlcName`, `TableName`, `Tag`, `Changed`, `Notes`.
+
+### `tia_list_watch_tables` / `tia_get_watch_table`
+- Read-only. List watch tables (with group paths) and the force table with row counts; read the rows of one table
+  (`kind` `watch` default or `force`): `Address` (symbol or absolute address), `AbsoluteAddress`, `DisplayFormat`,
+  `ModifyValue`/`ForceValue`, `MonitorTrigger`, `ModifyTrigger`, `Comment`. Rows are read from an export
+  (`Source: xml`); if the export fails the API properties are used (`Source: api`, no comments).
+
+### `tia_create_watch_table` / `tia_set_watch_table_rows` / `tia_delete_watch_table`
+- Openness exposes rows read-only, so rows are written by importing SimaticML (`ImportOptions.Override`).
+- `rows[]`: `address` (required; `%M0.0`, `%IW64`, `%I0.0:P` or a symbol), `display_format`, `modify_value` (watch),
+  `force_value` (force table), `monitor_trigger`, `modify_trigger`, `comment`.
+- `tia_set_watch_table_rows`: `mode` `replace` (default, the rows become the complete content) or `append`.
+- The "Modify"/"Force" check boxes are online states that TIA Portal does not keep offline. Values are stored in the
+  project only; **nothing is written to or forced on a CPU**.
+- Create and set run as one transaction (the current rows are exported before it). Delete needs `confirm: true`.
+
+---
+
+## Category 17: Safety & CPU Diagnostics (read-only) (2 Tools)
+
+### `tia_get_safety_info`
+- Read-only (`SafetyAdministration` on the CPU device item). **Parameters:** `plc_name`, `include_blocks`.
+- **Returns:** `IsFailSafeCpu`, `IsLoggedOnToSafetyProgram`, `IsSafetyPasswordSet`, `ProgramSignatures[]`
+  (collective, software, hardware, communication address; offline values), `RuntimeGroups[]` (F-OB, main safety
+  block, I-DB, cycle times), `Settings` (safety system version, F-change history), `BlockSignatures[]`.
+- Does not log on, change settings or compile. Openness refuses to load F-programs; use TIA Portal for that.
+
+### `plc_online_get_diagnostics`
+- Read-only, for the CPU connected with `plc_online_connect`: operating state and mode switch, cycle times, memory
+  usage and the active alarms (including the CPU's current system diagnostic alarms).
+- **Parameters:** `include_alarms` (default `true`), `include_memory` (default `true`), `max_alarms` (default `200`).
+- The diagnostic buffer history is not available over the S7CommPlus driver.
+- **Not an Openness tool:** it uses the S7CommPlusDriver connection of `plc_online_connect`, so the CPU must be
+  reachable over TCP/IP (port 102). S7-PLCSIM Advanced in PLCSIM (Softbus) mode is not supported; TIA Portal can show
+  the diagnostic buffer there, this tool cannot connect.
+- **Test status (v3.0.0):** not verified against a CPU yet.
+
+---
+
+## Category 18: Software Units & Version Control Interface (9 Tools)
+
+### `tia_list_software_units`
+- Read-only (`PlcSoftware.GetService<PlcUnitProvider>()`). Units and safety units with namespace, author, comment,
+  relations and content counts; `include_content` lists names. `Supported: false` for CPUs without units.
+
+### `tia_create_software_unit` / `tia_update_software_unit` / `tia_delete_software_unit`
+- Create (`name`, `namespace`, `author`, `comment`), change (`new_name`, `namespace`, `author`, `comment`,
+  `add_relations[]` with `related_object` and `type` `software_unit`/`non_unit_db`/`technology_object_db`,
+  `remove_relations[]`), delete with its content (`confirm`). Run as one transaction.
+
+### `vci_list_workspaces` / `vci_create_workspace`
+- List VCI workspaces (root folder, mapped objects; `include_status` compares each mapped object with its file:
+  `Equal`, `Unequal`, `WorkspaceFileMissing`). Create a workspace with an absolute `root_path` (created if missing).
+
+### `vci_export_object`
+- Maps a block, PLC data type or tag table to a file and writes it (`Workspace.ExportObject`). Watch tables are
+  not supported by the Version Control Interface.
+  **Parameters:** `object_kind`, `object_name`, `group_path`, `workspace`, `relative_folder`, `file_name`,
+  `file_format` (default: first supported, e.g. `SimaticML`, `Scl`). An object that is already mapped is synchronized
+  project-to-workspace instead. A missing `relative_folder` is created below the workspace root before the export.
+
+### `vci_synchronize`
+- Synchronizes mapped objects that differ. `direction` `project_to_workspace` writes files;
+  `workspace_to_project` overwrites project objects and needs `confirm: true` (without it only the list is shown).
+  **Parameters:** `objects` (default: all differing), `workspace`, `confirm`, `max_objects`.
+
+### `vci_delete_workspace`
+- Deletes a workspace with all its mappings (`Workspace.Delete`). Project objects and the files in the root folder
+  stay. **Parameters:** `name`, `confirm` (without `confirm: true` the workspace is only shown).
+
+---
+
+## Category 19: Style Guide Checks (Test Suite) (3 Tools)
+
+> **Requirement:** all three tools need the TIA Portal Test Suite option package and license. Without it they fail
+> with "TIA Portal Test Suite (Style guide) is not available in this project".
+> **Test status (v3.0.0):** not verified, no Test Suite license was available.
+
+- `tia_styleguide_list_rule_sets`: read-only list of the rule sets in the project.
+- `tia_styleguide_load_rule_sets`: load rule sets from a rule set file (`file_path`, `overwrite`).
+- `tia_styleguide_run`: runs rule sets (`RuleSetExecutor.Run`; `rule_sets` default all) and returns `State`,
+  `Errors`, `Warnings` and the message tree (`Depth`, `State`, `Path`, `Description`), by default only messages with
+  errors or warnings (`only_problems`), at most `max_messages`. Needs the Test Suite option and license.
+
+---
+
+## Transactions for project changes
+
+Tools that change the project run inside one TIA Portal Openness transaction
+(`ExclusiveAccess` + `Transaction`, see "Transaction handling" in the Openness documentation):
+
+- Each call is one undo step in TIA Portal, named `MCP: <tool name>`.
+- The TIA Portal user interface is blocked while the call runs.
+- If the call throws, reports an error (`isError: true`), or an Openness call inside it fails, TIA Portal discards all
+  changes of that call. A text item starting with "Transaction rolled back" is added to the result; the project is as
+  it was before the call, even where the result lists changes (for example partial writes of
+  `tia_set_technology_object_parameters`).
+- Calls that change the project, download, upload or go online run one after another, never at the same time.
+
+Wrapped: the hardware and network tools that create, plug, delete, rename, connect or import (`tia_import_aml`), the
+PLC tools `tia_import_block`, `tia_delete_block`, `tia_import_plc_type`, `tia_delete_plc_type`, `tia_rename_plc_type`,
+`tia_rename_block`, `tia_set_block_attribute`, `tia_create_technology_object`, `tia_set_technology_object_parameters`,
+`tia_create_plc_tag_table`, `tia_create_tagtable_group`, `tia_create_block_group`, `tia_create_user_constant`,
+`tia_update_user_constant`, the tag tools `tia_create_plc_tag`, `tia_update_plc_tag`, `tia_delete_plc_tag`,
+`tia_delete_watch_table`, the software unit tools, and the WinCC Unified tools that create, add, delete, rename or update and do not open a
+transaction themselves (the list is `TransactionalTools` in `src/Tools/ToolRegistry.Transactions.cs`).
+
+Not wrapped: tools that compile, save, open/close or create projects, go online, download, upload or import/export
+project texts (not allowed inside a transaction), `tia_import_scl_block` (may compile the replaced block), and the HMI
+tools that already open their own transaction (`hmi_import_json`, `hmi_patch_json`, `hmi_set_event_script`, …).
+The library tools `tia_instantiate_library_type`, `tia_instantiate_master_copy` and `tia_update_project_from_library`
+open their own transaction after opening a global library; `tia_create_watch_table` and `tia_set_watch_table_rows`
+open theirs after exporting the current rows. The VCI tools and `tia_styleguide_*` are serialized but not wrapped.
+
+Switch it off with `"useTransactions": false` in the `tia` section of `config.json`.

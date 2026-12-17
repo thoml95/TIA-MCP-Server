@@ -20,6 +20,9 @@ namespace TiaOpennessMcp.Tools
         public ToolRegistry()
             : this(new Lazy<IHmiToolOperations>(() => TiaManager.Instance))
         {
+            // Only the registry that works on the real TIA Portal wraps project changes in transactions;
+            // a registry with injected HMI operations (tests) runs the handlers directly.
+            _wrapProjectMutations = true;
         }
 
         public ToolRegistry(IHmiToolOperations hmiToolOperations)
@@ -42,7 +45,7 @@ namespace TiaOpennessMcp.Tools
             {
                 try
                 {
-                    return handler(args);
+                    return InvokeHandler(toolName, handler, args);
                 }
                 catch (TimeoutException ex)
                 {
@@ -2515,13 +2518,18 @@ namespace TiaOpennessMcp.Tools
             RegisterPlcBlockTools();
             RegisterPlcMetaTools();
             RegisterTechnologyObjectTools();
+            RegisterPlcDownloadTools();
+            RegisterPlcCompareTools();
+            RegisterPlcSimInstanceTools();
+            RegisterLibraryTools();
+            RegisterEngineeringTools();
         }
 
         // Read-only online access to a real S7-1200/S7-1500 over S7CommPlus with TLS (TIA V17+ projects).
         // No TIA Portal or Openness needed. There are deliberately no write or operating-state tools.
         private void RegisterPlcOnlineTools()
         {
-            const string requirement = "Works with S7-1200 and S7-1500 CPUs reachable on TCP port 102: TLS for projects from TIA Portal V17 or later, legacy challenge login for older ones; no TIA Portal needed. Read-only.";
+            const string requirement = "Works with S7-1200 and S7-1500 CPUs reachable on TCP port 102: TLS for projects from TIA Portal V17 or later, legacy challenge login for older ones; no TIA Portal needed. Read-only. Needs TCP/IP: a real CPU or S7-PLCSIM Advanced in a TCP/IP mode; an instance in PLCSIM (Softbus) mode has no TCP port and cannot be reached.";
 
             Register("plc_online_connect",
                 "Connect to a real Siemens PLC over S7CommPlus to read online values. The connection stays open across calls until plc_online_disconnect. " + requirement,

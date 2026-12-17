@@ -1,0 +1,51 @@
+{
+  "name": "plc_compare",
+  "description": "Read-only. Compare a PLC in the project offline: its software with another PLC\u0027s software or with the project library (PlcSoftware.CompareTo), or its station hardware with another PLC\u0027s station (scope \u0027hardware\u0027). Returns Overall, Identical, Counts per state and Differences (Path, LeftName = plc_name side, RightName = other side, State, Detail).",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name (left side); required when the project has several PLCs."
+      },
+      "compare_with": {
+        "type": "string",
+        "description": "\u0027plc\u0027 (default, needs other_plc_name) or \u0027project_library\u0027 (software only).",
+        "enum": [
+          "plc",
+          "project_library"
+        ]
+      },
+      "other_plc_name": {
+        "type": "string",
+        "description": "Exact name of the other PLC software (right side) for compare_with \u0027plc\u0027."
+      },
+      "scope": {
+        "type": "string",
+        "description": "\u0027software\u0027 (default) or \u0027hardware\u0027 (station configuration, compare_with \u0027plc\u0027 only).",
+        "enum": [
+          "software",
+          "hardware"
+        ]
+      },
+      "include_identical": {
+        "type": "boolean",
+        "description": "Also list identical objects. Default false (only differences).",
+        "default": false
+      },
+      "max_depth": {
+        "type": "integer",
+        "description": "Deepest level of the result tree that is walked. Default 20.",
+        "minimum": 1,
+        "default": 20
+      },
+      "max_elements": {
+        "type": "integer",
+        "description": "Most entries returned in Differences; Truncated is true when more exist. Default 500.",
+        "minimum": 1,
+        "default": 500
+      }
+    },
+    "additionalProperties": false
+  }
+}

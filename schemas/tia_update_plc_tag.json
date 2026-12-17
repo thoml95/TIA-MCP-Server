@@ -1,0 +1,57 @@
+{
+  "name": "tia_update_plc_tag",
+  "description": "Change a PLC tag: name, data type, address, comment and the HMI/OPC UA access flags. Only the given fields change. Renaming keeps symbolic uses in the program (TIA Portal updates them); changing type or address can make blocks inconsistent, compile afterwards. Runs as one TIA Portal transaction.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "tag_name": {
+        "type": "string",
+        "description": "Current tag name."
+      },
+      "table_name": {
+        "type": "string",
+        "description": "Tag table of the tag. Default: searched in all tag tables of the PLC."
+      },
+      "new_name": {
+        "type": "string",
+        "description": "New tag name."
+      },
+      "data_type": {
+        "type": "string",
+        "description": "New data type."
+      },
+      "logical_address": {
+        "type": "string",
+        "description": "New address, e.g. %Q4.1."
+      },
+      "comment": {
+        "type": "string",
+        "description": "New comment in the project\u0027s editing language."
+      },
+      "external_accessible": {
+        "type": "boolean",
+        "description": "\u0027Accessible from HMI/OPC UA/Web API\u0027."
+      },
+      "external_visible": {
+        "type": "boolean",
+        "description": "\u0027Visible in HMI engineering\u0027."
+      },
+      "external_writable": {
+        "type": "boolean",
+        "description": "\u0027Writable from HMI/OPC UA/Web API\u0027."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Tag table group path, slash-separated. Default: top level."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "required": [
+      "tag_name"
+    ],
+    "additionalProperties": false
+  }
+}
