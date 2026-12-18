@@ -361,7 +361,7 @@ internal static class PlcMetaTests
         Check(string.Join(",", setter.InputSchema.Properties["unit"].Enum) == "ms,us", "setter unit enum");
         Check(tools.Any(tool => tool.Name == "tia_get_compile_state"), "compile state tool is registered");
         ToolDefinition code = tools.Single(tool => tool.Name == "tia_get_block_code");
-        Check(string.Join(",", code.InputSchema.Properties["format"].Enum) == "auto,source,xml", "block code format enum");
+        Check(string.Join(",", code.InputSchema.Properties["format"].Enum) == "auto,source,xml,sd", "block code format enum");
         Check((string)code.InputSchema.Properties["format"].Default == "auto", "block code format default");
 
         // Argument errors are reported before any TIA Portal access.

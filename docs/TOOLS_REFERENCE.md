@@ -278,10 +278,11 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | :--- | :---: | :---: | :---: | :--- |
   | `block_name` | string | **Yes** | — | Block name, or UDT name (e.g. `"FB_MixingLine"`, `"UDT_Motor"`). |
   | `plc_name` | string | No | null | Target PLC name. |
-  | `format` | string | No | `"auto"` | `"auto"`, `"source"` (fails instead of falling back to SimaticML) or `"xml"` (always SimaticML). `"scl"` is accepted as an alias of `"source"`. |
+  | `format` | string | No | `"auto"` | `"auto"`, `"source"` (fails instead of falling back to SimaticML), `"xml"` (always SimaticML) or `"sd"` (SIMATIC SD, fails instead of falling back). `"scl"` is accepted as an alias of `"source"`, `"s7dcl"` and `"simatic_sd"` as aliases of `"sd"`. |
   | `include_xml` | boolean | No | `false` | Also return SimaticML in `XmlContent` when source text is returned. A failed SimaticML export is then reported in `Warnings` instead of failing the call. |
   | `with_dependencies` | boolean | No | `false` | Generate the source together with the blocks and types it depends on. |
-- **Result fields:** `Name`, `Number`, `BlockType`, `ProgrammingLanguage`, `Format` (`source` or `xml`), `Source`, `SourceFileExtension` (`.scl`, `.awl`, `.db` or `.udt`), `IsKnowHowProtected`, `XmlContent` (only with `format: "xml"`, `include_xml: true` or the fallback), `Warnings`, and `ExtractedScl`.
+- **Result fields:** `Name`, `Number`, `BlockType`, `ProgrammingLanguage`, `Format` (`source`, `xml` or `sd`), `Source`, `SourceFileExtension` (`.scl`, `.awl`, `.db`, `.udt` or `.s7dcl`), `IsKnowHowProtected`, `XmlContent` (only with `format: "xml"`, `include_xml: true` or the fallback), `SdResources` (only with `format: "sd"` when TIA Portal wrote a `.s7res`), `Warnings`, and `ExtractedScl`.
+- **SIMATIC SD (`format: "sd"`):** uses `PlcBlock.ExportAsDocuments` / `PlcType.ExportAsDocuments` (TIA Portal V21). `Source` holds the `.s7dcl` document (code, interface and properties; LAD/FBD in the V21 text syntax, SCL in SCL syntax), `SdResources` the `.s7res` YAML with the multilingual comments. Supported: LAD, FBD, SCL, mixed-language blocks, DBs and UDTs. STL and GRAPH blocks and know-how protected objects are rejected before TIA Portal is called. `PartialSuccess` and TIA Portal messages are listed in `Warnings`. SIMATIC SD does not carry the OB type and number, the IEC check, alarms, supervisions and some block attributes, so use it for reading and diffs, not as a backup.
 - **UDTs:** a UDT result has `BlockType` `"PlcType"`, `ProgrammingLanguage` `"UDT"` and `Number` 0.
 - **Re-import:** only the source of a single SCL block generated without `with_dependencies` can be edited and passed to `tia_import_scl_block`. STL (`.awl`) and UDT (`.udt`) source and output with dependencies cannot.
 - **Changed in v2.14.0:** before, the tool always returned `XmlContent` and an `ExtractedScl` built from the XML. Callers that read `XmlContent` must now pass `format: "xml"` or `include_xml: true`. `ExtractedScl` is deprecated: it is a copy of `Source` for SCL blocks and will be removed in a later release.
@@ -2234,7 +2235,8 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
   restored but the IO system assignment is not; run `tia_connect_to_io_system` afterwards.
 
 ### `tia_export_project_files`
-- **Parameters:** `output_directory` (required); `plc_name`; `include_hardware`, `include_scl`, `remove_stale` (all default `true`).
+- **Parameters:** `output_directory` (required); `plc_name`; `include_hardware`, `include_scl`, `remove_stale` (all default `true`);
+  `block_format` (`simaticml` default, `sd` or `both`).
 - Layout:
   ```
   tia-export.json                      sorted file list and errors, no timestamps
@@ -2244,6 +2246,11 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
   plc/<PLC>/tags/<group>/<name>.xml    PLC tag tables
   plc/<PLC>/watch|force/<group>/<name>.xml
   ```
+- `block_format: "sd"` writes blocks and UDTs as SIMATIC SD (`<name>.s7dcl`, plus `<name>.s7res` when the object has
+  multilingual comments) instead of `.xml`; `"both"` writes both. STL and GRAPH blocks are not part of SIMATIC SD:
+  they keep their `.xml` and are listed in `Warnings`, as are TIA Portal messages of a `PartialSuccess` export.
+  SIMATIC SD is not lossless (OB type, IEC check, alarms, some attributes), so keep `simaticml` or `both` for a
+  restorable export. Tag, watch and force tables are always SimaticML.
 - Deterministic: the SimaticML `DocumentInfo/Created` stamp and the AML `LastWritingDateTime` are removed, and the
   random AML element IDs are replaced by name-based GUIDs (references rewritten), so re-exporting an unchanged
   project changes no file. Normalised files still import (verified with `tia_import_block` and `tia_import_aml`).

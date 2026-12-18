@@ -1,6 +1,6 @@
 {
   "name": "tia_export_project_files",
-  "description": "Export the project to a folder for version control: per PLC all blocks (SimaticML .xml, plus .scl source for SCL blocks), UDTs, PLC tag tables, watch and force tables, and the hardware as AML. Layout: plc/\u003CPLC\u003E/{blocks,types,tags,watch,force}/\u003Cgroup path\u003E/\u003Cname\u003E.xml, hardware/project.aml, tia-export.json (sorted file list, no timestamps). Unchanged files are left untouched and files of deleted objects are removed (remove_stale), so Git diffs stay small. Inconsistent or know-how protected blocks are reported as errors.",
+  "description": "Export the project to a folder for version control: per PLC all blocks (SimaticML .xml, plus .scl source for SCL blocks), UDTs, PLC tag tables, watch and force tables, and the hardware as AML. Layout: plc/\u003CPLC\u003E/{blocks,types,tags,watch,force}/\u003Cgroup path\u003E/\u003Cname\u003E.xml, hardware/project.aml, tia-export.json (sorted file list, no timestamps). Unchanged files are left untouched and files of deleted objects are removed (remove_stale), so Git diffs stay small. Inconsistent or know-how protected blocks are reported as errors. block_format \u0027sd\u0027 writes blocks and UDTs as SIMATIC SD (\u003Cname\u003E.s7dcl, plus \u003Cname\u003E.s7res when the object has multilingual comments) instead of SimaticML; \u0027both\u0027 writes both. SIMATIC SD (TIA Portal V21) covers LAD, FBD, SCL, DBs and UDTs, not STL or GRAPH (those keep their .xml and are listed in Warnings) and is not lossless, so keep \u0027simaticml\u0027 or \u0027both\u0027 for a restorable export.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -21,6 +21,16 @@
         "type": "boolean",
         "description": "Also write .scl sources for SCL blocks (default: true).",
         "default": true
+      },
+      "block_format": {
+        "type": "string",
+        "description": "File format for blocks and UDTs: \u0027simaticml\u0027 (default, .xml), \u0027sd\u0027 (SIMATIC SD .s7dcl/.s7res) or \u0027both\u0027. Tag, watch and force tables are always SimaticML.",
+        "enum": [
+          "simaticml",
+          "sd",
+          "both"
+        ],
+        "default": "simaticml"
       },
       "remove_stale": {
         "type": "boolean",
