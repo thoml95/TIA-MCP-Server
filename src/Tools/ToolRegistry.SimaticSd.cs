@@ -29,7 +29,7 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["inactive_cultures"] = new ToolProperty
                     {
                         Type = "string",
-                        Description = "Texts in .s7res for languages that are not active in the project: 'fail' (default, TIA Portal decides), 'skip' (SkipInactiveCultures) or 'activate' (ActivateInactiveCultures, adds the languages to the project).",
+                        Description = "Texts in .s7res for languages that are not active in the project: 'fail' (default: the import fails if the .s7res has texts in such a language), 'skip' (SkipInactiveCultures) or 'activate' (ActivateInactiveCultures, adds the languages to the project).",
                         Enum = new List<string> { "fail", "skip", "activate" },
                         Default = "fail"
                     };
