@@ -4,7 +4,7 @@
 [![Simulation](https://img.shields.io/badge/Simulation-S7--PLCSIM%20Advanced%20V8.0-008080.svg)](https://support.industry.siemens.com)
 [![Protocol](https://img.shields.io/badge/MCP-2024--11--05-blue.svg)](https://modelcontextprotocol.io)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.8%20x64-512BD4.svg)](https://dotnet.microsoft.com)
-[![Version](https://img.shields.io/badge/Version-v3.0.0-blue.svg)](#version-history--bug-fixes)
+[![Version](https://img.shields.io/badge/Version-v3.0.1-blue.svg)](#version-history--bug-fixes)
 [![Tools](https://img.shields.io/badge/Tools-190%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-190-tools)
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
@@ -116,7 +116,7 @@ flowchart TD
 - **Block code as source text**: `tia_get_block_code` returns the source text TIA Portal generates for SCL, STL and DB blocks and for PLC data types (`format: "auto"`, the default). LAD, FBD and GRAPH blocks, and blocks whose source cannot be generated, return SimaticML. `format: "xml"` always returns SimaticML.
 - **Large imports from files**: `tia_import_block`, `tia_import_scl_block` and `tia_import_plc_type` take either the inline text or a server-local `file_path`. `tia_import_scl_block` has a `backup` parameter: an inconsistent block is compiled once before the backup, and the import stops if it stays inconsistent.
 - **OB attributes**: `tia_set_block_attribute` sets `CyclicTime`, `PhaseOffset` or `PriorityNumber` of an OB in place, with an explicit unit (`ms` or `us`) and read-back. The unit follows the CPU: microseconds on S7-1500 and S7-1200 G2, milliseconds on the classic S7-1200. `tia_import_block` warns about OB cycle times in the wrong unit for the target CPU.
-- **Data Types & Tags**: Author User Data Types (`tia_list_plc_types`, `tia_import_plc_type`), rename or delete them (`tia_rename_plc_type`, `tia_delete_plc_type`), and manage tag tables (`tia_list_tag_tables`, `tia_get_tags`).
+- **Data Types & Tags**: Author User Data Types (`tia_list_plc_types`, `tia_import_plc_type`), rename or delete them (`tia_rename_plc_type`, `tia_delete_plc_type`), compile a single imported type with `tia_compile` and `type_name`, and manage tag tables (`tia_list_tag_tables`, `tia_get_tags`).
 - **Native Diagnostics**: Compile software containers via `ICompilable` and return exact error messages, line numbers, and warnings (`tia_compile`). When nothing needed compiling, the result says so (`UpToDate`, `Note`). `tia_get_compile_state` lists the consistency and compile dates of every block and data type without compiling.
 
 ### 2. WinCC Unified HMI Engineering (51 Tools)
@@ -449,7 +449,7 @@ stateDiagram-v2
 | 16 | `tia_list_plc_types` | Data Types | `plc_name` | List all User Data Types (UDTs). |
 | 17 | `tia_get_plc_type` | Data Types | `type_name`, `plc_name` | Export UDT definition as SimaticML XML. |
 | 18 | `tia_import_plc_type` | Data Types | `xml_content` or `file_path`, `plc_name`, `overwrite` | Import or update a UDT definition. |
-| 19 | `tia_compile` | Compilation | `plc_name` | Compile PLC software & return error diagnostic log; `UpToDate` and `Note` when nothing was compiled. |
+| 19 | `tia_compile` | Compilation | `plc_name`, `type_name` | Compile PLC software & return error diagnostic log; `UpToDate` and `Note` when nothing was compiled. With `type_name`, compile one PLC data type only. |
 | 20 | `hmi_list_targets` | HMI Runtime | *(none)* | List all HMI software instances (e.g. `PC-System_1/HMI_RT_1`). |
 | 21 | `hmi_list_screens` | HMI Screen | `target_name` (opt) | List all screens with resolution and item counts. |
 | 22 | `hmi_create_screen` | HMI Screen | `screen_name`, `width`, `height` | Create a new WinCC Unified screen. |
@@ -977,6 +977,13 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 ---
 
 ## Version History & Bug Fixes
+
+### [v3.0.1] - 2026-12-17
+* `tia_get_tags` and `tia_get_plc_tag_info` read multilingual tag comments in the project editing language, with the same fallback as `tia_create_plc_tag` and `tia_update_plc_tag`. This fixes the empty comment listed as a known issue in v3.0.0.
+* `tia_compile` has a new optional `type_name` parameter that compiles one PLC data type instead of the whole PLC software. TIA Portal does not allow compiling inside the import transaction, so `tia_import_plc_type` now points to `tia_compile` with `type_name` when an imported type is inconsistent. A blank or unknown `type_name` is an error and never falls back to compiling the PLC.
+* `tia_list_plc_types` reports the actual `IsConsistent` value of each type.
+* The schema tests validate array item types against the checked-in schemas, including watch table rows and software unit relations.
+* Updated the reported MCP server version and assembly metadata to v3.0.1.
 
 ### [v3.0.0] - 2026-12-17
 * 37 new tools, 190 in total (153 in v2.14.1).

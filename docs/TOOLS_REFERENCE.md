@@ -368,7 +368,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
 ---
 
 ### 18. `tia_import_plc_type`
-- **Description:** Imports or replaces a User Data Type (UDT) from SimaticML XML. Importing a UDT under a new name creates a second type; use `tia_rename_plc_type` to rename.
+- **Description:** Imports or replaces a User Data Type (UDT) from SimaticML XML. Importing a UDT under a new name creates a second type; use `tia_rename_plc_type` to rename. If an imported type is inconsistent, the result says so; compile it with `tia_compile` and `type_name` before exporting it.
 - **Parameters:**
   | Parameter | Type | Required | Default | Description |
   | :--- | :---: | :---: | :---: | :--- |
@@ -380,11 +380,12 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
 ---
 
 ### 19. `tia_compile`
-- **Description:** Compiles PLC software via Openness `ICompilable`. Returns error counts, warnings, and compiler messages with line numbers.
+- **Description:** Compiles PLC software via Openness `ICompilable`. Returns error counts, warnings, and compiler messages with line numbers. With `type_name`, only that PLC data type is compiled; use this after `tia_import_plc_type` reports an inconsistent type and before exporting it. TIA Portal does not allow compiling inside the import transaction. A blank or unknown `type_name` returns an error and never falls back to compiling the PLC. `UpToDate` detection only applies to PLC software compilation.
 - **Parameters:**
   | Parameter | Type | Required | Default | Description |
   | :--- | :---: | :---: | :---: | :--- |
   | `plc_name` | string | No | null | Target PLC name. |
+  | `type_name` | string | No | null | Name of a single PLC data type to compile. Omit to compile the PLC software. |
 - **Response Example:**
   ```json
   {
@@ -1161,7 +1162,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
 ---
 
 ### 50. `tia_get_tags`
-- **Description:** Read PLC tags (%I, %Q, %M addresses, data types, comments) from a PLC tag table.
+- **Description:** Read PLC tags (%I, %Q, %M addresses, data types, comments) from a PLC tag table. Comments are read in the project editing language, with the same fallback as `tia_create_plc_tag`.
 - **Parameters:**
   | Parameter | Type | Required | Default | Description |
   | :--- | :---: | :---: | :---: | :--- |
@@ -1880,7 +1881,8 @@ only when one PLC is present. HMI structure tools require
 
 * `tia_get_plc_tag_info`: Required `tag_name` and `table_name`; optional exact
   `plc_name` and `group_path`. Returns supported tag type, logical address,
-  comment, and resolved PLC/table/group identity.
+  comment (in the project editing language), and resolved PLC/table/group
+  identity.
 * `tia_read_user_constant`: Required `constant_name`; optional exact
   `plc_name`, `table_name`, and `group_path`. A table may be omitted only when
   the name resolves uniquely in the selected PLC/group scope.
