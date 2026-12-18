@@ -342,6 +342,10 @@ namespace TiaOpennessMcp.Tia
                         string? sdUnsupported = writeSd ? SimaticSdUnsupportedReason(language) : null;
                         if (sdUnsupported != null)
                             report.Warnings.Add($"block {block.Name}: {sdUnsupported}; written as SimaticML .xml instead.");
+                        // Know-how protected blocks fail in every format; the SimaticML export already reports them.
+                        bool skipSd = writeSd && sdUnsupported == null && ((bool?)GetSafeAttributeObj(block, "IsKnowHowProtected") ?? false);
+                        if (skipSd && !writeXml)
+                            report.Errors.Add($"block {block.Name}: know-how protected blocks cannot be exported as SIMATIC SD.");
                         if (writeXml || sdUnsupported != null)
                         {
                             Try($"block {block.Name}", () =>
@@ -350,7 +354,7 @@ namespace TiaOpennessMcp.Tia
                                 Record(baseRel + ".xml", changed);
                             });
                         }
-                        if (writeSd && sdUnsupported == null)
+                        if (writeSd && sdUnsupported == null && !skipSd)
                             Try($"SIMATIC SD block {block.Name}", () => RecordSd(block, null, baseRel));
                         if (includeScl && block.ProgrammingLanguage == ProgrammingLanguage.SCL && block is IGenerateSource gs)
                         {

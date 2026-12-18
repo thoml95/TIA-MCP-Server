@@ -60,7 +60,8 @@ namespace TiaOpennessMcp.Tia
                 : type!.ExportAsDocuments(directory, baseName);
 
             result = new SimaticSdExport { State = export.State.ToString() };
-            foreach (DocumentResultMessage message in export.Messages)
+            // A successful export only says "The export was successful."; keep messages for PartialSuccess and Failure.
+            foreach (DocumentResultMessage message in export.State == DocumentResultState.Success ? Enumerable.Empty<DocumentResultMessage>() : export.Messages.Cast<DocumentResultMessage>())
             {
                 if (!string.IsNullOrWhiteSpace(message.Message)) result.Messages.Add(message.Message.Trim());
                 if (result.Messages.Count >= 50) break;
