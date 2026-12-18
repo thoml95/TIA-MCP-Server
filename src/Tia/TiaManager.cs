@@ -63,7 +63,9 @@ namespace TiaOpennessMcp.Tia
         /// Attaches to the TIA Portal instance with exactly this process ID. There is no fallback to another
         /// instance: attaching is only ever done on an explicit request for a specific process.
         /// </summary>
-        public ConnectionResult Connect(int processId)
+        public ConnectionResult Connect(int processId) => RunProjectSwitch(() => ConnectCore(processId));
+
+        private ConnectionResult ConnectCore(int processId)
         {
             try
             {
@@ -112,7 +114,9 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
-        public void Disconnect()
+        public void Disconnect() => RunProjectSwitch(DisconnectCore);
+
+        private void DisconnectCore()
         {
             try
             {
@@ -131,7 +135,9 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
-        public ConnectionResult OpenProject(string projectPath, bool withGui = true)
+        public ConnectionResult OpenProject(string projectPath, bool withGui = true) => RunProjectSwitch(() => OpenProjectCore(projectPath, withGui));
+
+        private ConnectionResult OpenProjectCore(string projectPath, bool withGui)
         {
             try
             {
@@ -181,7 +187,9 @@ namespace TiaOpennessMcp.Tia
             _project!.Save();
         }
 
-        public void CloseProject()
+        public void CloseProject() => RunProjectSwitch(CloseProjectCore);
+
+        private void CloseProjectCore()
         {
             EnsureProjectOpen();
             _project!.Close();

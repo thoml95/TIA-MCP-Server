@@ -471,7 +471,10 @@ namespace TiaOpennessMcp.Tia
             };
         }
 
-        public ConnectionResult RetrieveProject(string archivePath, string targetDirectory, bool closeCurrent)
+        public ConnectionResult RetrieveProject(string archivePath, string targetDirectory, bool closeCurrent) =>
+            RunProjectSwitch(() => RetrieveProjectCore(archivePath, targetDirectory, closeCurrent));
+
+        private ConnectionResult RetrieveProjectCore(string archivePath, string targetDirectory, bool closeCurrent)
         {
             if (_tiaPortal == null)
                 throw new InvalidOperationException("Not attached to TIA Portal. Call tia_list_processes and tia_connect first.");

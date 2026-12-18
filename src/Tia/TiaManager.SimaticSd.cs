@@ -262,7 +262,7 @@ namespace TiaOpennessMcp.Tia
             if (info.IsSafety)
                 throw new InvalidOperationException(SimaticSdLogic.CheckImportAllowed(info, allowOb, false, null, null, null) + " Nothing was imported.");
             string cultures = SimaticSdLogic.NormalizeInactiveCultures(inactiveCultures);
-            string? transactionError = SimaticSdLogic.CheckWriteTransaction(dryRun, IsInProjectTransaction);
+            string? transactionError = SimaticSdLogic.CheckWriteTransaction(dryRun, IsInProjectTransaction, IsInProjectTransactionForCurrentProject);
             if (transactionError != null)
                 throw new InvalidOperationException(transactionError);
             var plc = FindPlc(plcName);
@@ -360,7 +360,7 @@ namespace TiaOpennessMcp.Tia
             }
 
             // Checked again right before the first change (the dry run has returned above).
-            transactionError = SimaticSdLogic.CheckWriteTransaction(false, IsInProjectTransaction);
+            transactionError = SimaticSdLogic.CheckWriteTransaction(false, IsInProjectTransaction, IsInProjectTransactionForCurrentProject);
             if (transactionError != null)
                 throw new InvalidOperationException(transactionError);
 
@@ -373,10 +373,7 @@ namespace TiaOpennessMcp.Tia
             try
             {
                 const string baseName = "import";
-                var utf8 = new UTF8Encoding(false);
-                File.WriteAllText(Path.Combine(tempDir, baseName + SdDeclarationExtension), declaration.TrimStart('\uFEFF'), utf8);
-                if (result.ResourcesIncluded)
-                    File.WriteAllText(Path.Combine(tempDir, baseName + SdResourceExtension), resources!.TrimStart('\uFEFF'), utf8);
+                WriteSdImportDocuments(tempDir, baseName, declaration, result.ResourcesIncluded ? resources : null);
 
                 DocumentResultState state;
                 DocumentResultMessageComposition messages;
@@ -416,43 +413,25 @@ namespace TiaOpennessMcp.Tia
                 if (state != DocumentResultState.Success)
                     foreach (string text in texts) result.Warnings.Add("SIMATIC SD: " + text);
 
-                if (imported == null)
+                IEngineeringObject? reported = imported;
+                SimaticSdLogic.ApplySdPostChecks(result, isType, plc.Name, new SdPostCheckAccess
                 {
-                    if (isType)
-                        imported = CollectPlcTypeLocations(plc.TypeGroup).FirstOrDefault(l => string.Equals(l.Name, info.Name, StringComparison.OrdinalIgnoreCase))?.Type;
-                    else
-                        imported = FindBlockLocations(plc.BlockGroup, info.Name).FirstOrDefault()?.Block;
-                }
-                if (imported == null)
-                    throw new InvalidOperationException($"TIA Portal reported {state} but '{info.Name}' was not found after the SIMATIC SD import." + FormatSdMessages(texts));
-
-                result.Imported = true;
-                result.IsConsistent = (bool?)GetSafeAttributeObj(imported, "IsConsistent");
-                if (imported is PlcBlock importedBlock)
-                {
-                    result.Number = TryReadBlockValue(() => importedBlock.Number);
-                    result.ProgrammingLanguage = importedBlock.ProgrammingLanguage.ToString();
-                    if (importedBlock is OB importedOb) result.ObType = TryReadText(() => importedOb.SecondaryType);
-                    if (result.PreviousNumber != null && result.Number != null && result.PreviousNumber != result.Number)
-                        result.Warnings.Add($"Block number changed from {result.PreviousNumber} to {result.Number}.");
-                    if (result.Number != null)
-                    {
-                        string kind = SimaticSdLogic.KindOfBlockType(GetBlockTypeName(importedBlock));
-                        List<string> sameNumber = CollectPlcBlockLocations(plc.BlockGroup)
-                            .Where(l => !string.Equals(l.Name, importedBlock.Name, StringComparison.OrdinalIgnoreCase) &&
-                                        TryReadBlockValue(() => l.Block.Number) == result.Number &&
-                                        SimaticSdLogic.KindOfBlockType(GetBlockTypeName(l.Block)) == kind)
-                            .Select(l => l.Name).ToList();
-                        if (sameNumber.Count > 0)
-                            result.Warnings.Add($"{kind} number {result.Number} is also used by {string.Join(", ", sameNumber)}; change the number (or the S7_BlockNumber pragma) before compiling.");
-                    }
-                    if (result.PreviousObType != null && result.ObType != null && !string.Equals(result.PreviousObType, result.ObType, StringComparison.Ordinal))
-                        result.Warnings.Add($"OB type changed from {result.PreviousObType} to {result.ObType}; SIMATIC SD does not keep the OB type.");
-                }
-                if (result.IsConsistent == false)
-                    result.Warnings.Add(isType
-                        ? $"'{info.Name}' is inconsistent after the import; run tia_compile with type_name '{info.Name}'."
-                        : $"'{info.Name}' is inconsistent after the import; run tia_compile for PLC '{plc.Name}'.");
+                    FindImported = () => reported ?? (isType
+                        ? (IEngineeringObject?)CollectPlcTypeLocations(plc.TypeGroup).FirstOrDefault(l => string.Equals(l.Name, info.Name, StringComparison.OrdinalIgnoreCase))?.Type
+                        : FindBlockLocations(plc.BlockGroup, info.Name).FirstOrDefault()?.Block),
+                    // Strict reads: an exception or a missing value fails the import (GetSafeAttributeObj would hide both).
+                    ReadConsistent = o => (bool?)((IEngineeringObject)o).GetAttribute("IsConsistent"),
+                    ReadNumber = o => ((PlcBlock)o).Number,
+                    ReadLanguage = o => TryReadText(() => ((PlcBlock)o).ProgrammingLanguage.ToString()),
+                    IsOb = o => o is OB,
+                    ReadObType = o => TryReadText(() => ((OB)o).SecondaryType),
+                    KindOf = o => SimaticSdLogic.KindOfBlockType(GetBlockTypeName((PlcBlock)o)),
+                    OtherBlocksOfKind = (o, kind) => CollectPlcBlockLocations(plc.BlockGroup)
+                        .Where(l => !string.Equals(l.Name, ((PlcBlock)o).Name, StringComparison.OrdinalIgnoreCase) &&
+                                    SimaticSdLogic.KindOfBlockType(GetBlockTypeName(l.Block)) == kind)
+                        .Select(l => new KeyValuePair<string, int?>(l.Name, TryReadBlockValue(() => l.Block.Number)))
+                        .ToList()
+                });
                 result.Message = $"Imported '{info.Name}' ({info.Kind}) from SIMATIC SD" + (exists ? ", replacing the existing object." : ".");
                 return result;
             }
@@ -460,6 +439,18 @@ namespace TiaOpennessMcp.Tia
             {
                 try { Directory.Delete(tempDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
+        }
+
+        /// <summary>
+        /// Writes the documents ImportFromDocuments reads: the declaration and the resources exactly as given, without a
+        /// leading BOM, as UTF-8 without BOM. The scanner's masked copy is only used for the checks, never written.
+        /// </summary>
+        internal static void WriteSdImportDocuments(string directory, string baseName, string declaration, string? resources)
+        {
+            var utf8 = new UTF8Encoding(false);
+            File.WriteAllText(Path.Combine(directory, baseName + SdDeclarationExtension), declaration.TrimStart('\uFEFF'), utf8);
+            if (resources != null)
+                File.WriteAllText(Path.Combine(directory, baseName + SdResourceExtension), resources.TrimStart('\uFEFF'), utf8);
         }
 
         private static string? TryReadText(Func<string> read)

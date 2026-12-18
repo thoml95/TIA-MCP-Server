@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using TiaOpennessMcp.Protocol;
 using TiaOpennessMcp.Tia;
 using TiaOpennessMcp.Tools;
@@ -65,6 +66,11 @@ internal static class PlcBlockToolTests
         TestSimaticSdSafetyScanner();
         TestSimaticSdDryRunValidation();
         TestProjectTransactionCore();
+        TestTransactionProjectBinding();
+        TestProjectSwitchWaitsForTransaction();
+        TestSimaticSdPreviewDispatch();
+        TestSimaticSdSafetyKeyPosition();
+        TestSimaticSdPostChecks();
     }
 
     private static void TestSimaticSd()
@@ -517,11 +523,11 @@ internal static class PlcBlockToolTests
     {
         MethodInfo method = typeof(TiaManager).GetMethod("RunTransactionCore", BindingFlags.NonPublic | BindingFlags.Static).MakeGenericMethod(typeof(string));
         Func<string, bool> shouldCommit = result => result != "error";
-        object[] arguments = { begin, action, shouldCommit, null };
+        object[] arguments = { begin, action, shouldCommit, ProjectA, null };
         try
         {
             string result = (string)method.Invoke(null, arguments);
-            outcome = (ProjectTransactionOutcome)arguments[3];
+            outcome = (ProjectTransactionOutcome)arguments[4];
             return result;
         }
         catch (TargetInvocationException error)
@@ -595,5 +601,362 @@ internal static class PlcBlockToolTests
         {
             TiaManager.Instance.UseProjectTransactions = previous;
         }
+    }
+    // ---- PR 5 review round 2 -------------------------------------------------------------------------------------
+
+    private static readonly object ProjectA = new object();
+    private static readonly object ProjectB = new object();
+
+    private static string RunCoreFor(Func<IProjectTransactionScope> begin, Func<string> action, object project, out ProjectTransactionOutcome outcome)
+    {
+        MethodInfo method = typeof(TiaManager).GetMethod("RunTransactionCore", BindingFlags.NonPublic | BindingFlags.Static).MakeGenericMethod(typeof(string));
+        Func<string, bool> shouldCommit = result => result != "error";
+        object[] arguments = { begin, action, shouldCommit, project, null };
+        try
+        {
+            string result = (string)method.Invoke(null, arguments);
+            outcome = (ProjectTransactionOutcome)arguments[4];
+            return result;
+        }
+        catch (TargetInvocationException error)
+        {
+            throw error.InnerException;
+        }
+    }
+
+    private static bool BelongsTo(object project)
+    {
+        return (bool)typeof(TiaManager).GetMethod("TransactionBelongsTo", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new[] { project });
+    }
+
+    private static int TransactionRequests()
+    {
+        return (int)typeof(TiaManager).GetProperty("ProjectTransactionRequests", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null, null);
+    }
+
+    // T1: a project switch (tia_connect through ToolRegistry.Execute) waits until a running transaction call has ended.
+    private static void TestProjectSwitchWaitsForTransaction()
+    {
+        for (int round = 1; round <= 3; round++)
+        {
+            var log = new List<string>();
+            object gate = new object();
+            Action<string> add = entry => { lock (gate) log.Add(entry); };
+            var started = new ManualResetEvent(false);
+            var release = new ManualResetEvent(false);
+            var attempting = new ManualResetEvent(false);
+            var switched = new ManualResetEvent(false);
+            Exception holderError = null;
+            Exception switchError = null;
+            var holder = new Thread(() =>
+            {
+                try
+                {
+                    ProjectTransactionOutcome outcome;
+                    TiaManager.Instance.RunInProjectTransaction<string>("T1", () =>
+                    {
+                        add("transaction start");
+                        started.Set();
+                        if (!release.WaitOne(15000)) throw new TimeoutException("release not signalled");
+                        add("write");
+                        add("transaction end");
+                        return "ok";
+                    }, result => true, out outcome);
+                }
+                catch (Exception error) { holderError = error; }
+                finally { started.Set(); }
+            });
+            var switcher = new Thread(() =>
+            {
+                try
+                {
+                    var registry = new ToolRegistry();
+                    attempting.Set();
+                    using (JsonDocument args = JsonDocument.Parse("{\"process_id\":2147483000}"))
+                        registry.Execute("tia_connect", args.RootElement.Clone());
+                    add("switch done");
+                }
+                catch (Exception error) { switchError = error; }
+                finally { attempting.Set(); switched.Set(); }
+            });
+            try
+            {
+                holder.Start();
+                Check(started.WaitOne(15000) && holderError == null, "T1." + round + ": transaction call started");
+                switcher.Start();
+                Check(attempting.WaitOne(15000), "T1." + round + ": the switch was attempted");
+                Check(!switched.WaitOne(500), "T1." + round + ": the switch waits while the transaction call runs");
+            }
+            finally
+            {
+                release.Set();
+                holder.Join(30000);
+                switcher.Join(60000);
+            }
+            Check(holderError == null && switchError == null, "T1." + round + ": both calls finished without an unexpected error");
+            Check(log.Count == 4 && log[0] == "transaction start" && log[1] == "write" && log[2] == "transaction end" && log[3] == "switch done",
+                "T1." + round + ": order is transaction start, write, transaction end, switch (" + string.Join(", ", log.ToArray()) + ")");
+        }
+    }
+
+    // T2/T3: an open transaction is bound to the project it was opened on; nested failures prevent the outer commit.
+    private static void TestTransactionProjectBinding()
+    {
+        ProjectTransactionOutcome outcome;
+        ProjectTransactionOutcome nested;
+
+        // T2: outer on A, inner targets B: refused before it runs, nothing committed, the outer owner rolls back once.
+        var outer = new FakeScope();
+        var inner = new FakeScope();
+        int innerRuns = 0;
+        bool belongsA = false, belongsB = true;
+        RunCoreFor(() => outer, () =>
+        {
+            belongsA = BelongsTo(ProjectA);
+            belongsB = BelongsTo(ProjectB);
+            Throws<InvalidOperationException>(() => RunCoreFor(() => inner, () => { innerRuns++; return "ok"; }, ProjectB, out nested),
+                "T2: inner call for another project is refused", "belongs to another project");
+            return "ok";
+        }, ProjectA, out outcome);
+        Check(belongsA && !belongsB, "T2: the open transaction belongs to A, not to B");
+        Check(innerRuns == 0 && inner.Commits == 0 && inner.Disposals == 0, "T2: the inner write never runs and opens nothing");
+        Check(outer.Commits == 0 && outer.Disposals == 1 && outcome == ProjectTransactionOutcome.RolledBackAfterNestedError, "T2: the outer owner rolls back once instead of committing");
+
+        outer = new FakeScope();
+        innerRuns = 0;
+        RunCoreFor(() => outer, () => { RunCoreFor(() => new FakeScope(), () => { innerRuns++; return "ok"; }, ProjectA, out nested); return "ok"; }, ProjectA, out outcome);
+        Check(innerRuns == 1 && outer.Commits == 1 && outcome == ProjectTransactionOutcome.Committed, "T2: an inner call for the same project joins and the outer call commits once");
+
+        // T3: inner error after a simulated change, turned into a result by the middle caller: no commit, one rollback.
+        outer = new FakeScope();
+        var state = new List<string>();
+        RunCoreFor(() => outer, () =>
+        {
+            try { RunCoreFor(() => new FakeScope(), () => { state.Add("changed"); throw new InvalidOperationException("inner failed"); }, ProjectA, out nested); }
+            catch (InvalidOperationException) { return "ok"; }
+            return "ok";
+        }, ProjectA, out outcome);
+        Check(state.Count == 1 && outer.Commits == 0 && outer.Disposals == 1 && outcome == ProjectTransactionOutcome.RolledBackAfterNestedError, "T3: an inner exception caught in between still prevents the outer commit");
+
+        outer = new FakeScope();
+        RunCoreFor(() => outer, () => { RunCoreFor(() => new FakeScope(), () => "error", ProjectA, out nested); return "ok"; }, ProjectA, out outcome);
+        Check(outer.Commits == 0 && outcome == ProjectTransactionOutcome.RolledBackAfterNestedError, "T3: an inner error result prevents the outer commit");
+
+        var next = new FakeScope();
+        RunCoreFor(() => next, () => "ok", ProjectA, out outcome);
+        Check(next.Commits == 1 && outcome == ProjectTransactionOutcome.Committed, "T3: the next independent call does not inherit the failure");
+        Check(!BelongsTo(ProjectA) && !TiaManager.Instance.IsInProjectTransaction, "T3: no transaction binding is left after the calls");
+
+        Throws<ProjectTransactionStartException>(() => RunCoreFor(() => new FakeScope(), () => "ok", null, out outcome), "T2: no project, no transaction", "No project is attached");
+        Check(SimaticSdLogic.CheckWriteTransaction(false, true, false).Contains("does not belong to the attached project"), "T2: the import refuses a transaction of another project");
+        Check(SimaticSdLogic.CheckWriteTransaction(false, true, true) == null, "T2: a transaction of the attached project allows the import");
+    }
+
+    // T4-T8: dry_run is decided before the dispatcher asks for a transaction; previews never request one.
+    private static void TestSimaticSdPreviewDispatch()
+    {
+        var registry = new ToolRegistry();
+        bool previous = TiaManager.Instance.UseProjectTransactions;
+        try
+        {
+            foreach (bool transactions in new[] { true, false })
+            {
+                TiaManager.Instance.UseProjectTransactions = transactions;
+                string label = transactions ? " (transactions on)" : " (transactions off)";
+                int before = TransactionRequests();
+                string dry = ImportSd(registry, FbBody, "true");
+                Check(TransactionRequests() == before, "T4/T5: dry_run true asks for no transaction" + label);
+                Check(dry.Contains("Not attached") && !dry.Contains("transaction"), "T4/T5: dry_run true goes straight to the read-only checks" + label);
+
+                foreach (string invalid in new[] { "\"true\"", "\"false\"", "1", "0", "null", "[]", "{}" })
+                {
+                    before = TransactionRequests();
+                    string text = ImportSd(registry, FbBody, invalid);
+                    Check(TransactionRequests() == before && text.Contains("dry_run must be a JSON boolean"), "T6: dry_run " + invalid + " fails before any transaction" + label);
+                }
+
+                foreach (string value in new[] { "false", null })
+                {
+                    before = TransactionRequests();
+                    string text = ImportSd(registry, FbBody, value);
+                    Check(TransactionRequests() == before + 1, "T7: dry_run " + (value ?? "missing") + " takes the transaction path" + label);
+                    Check(text.Contains("No transaction is active"), "T8: without a transaction the write is refused before the import" + label);
+                }
+            }
+        }
+        finally
+        {
+            TiaManager.Instance.UseProjectTransactions = previous;
+        }
+        string unchanged = ImportSd(registry, "// (*\n{ S7_Safety := \"True\" }\n// *)\n" + FbBody, "true");
+        Check(unchanged.Contains("fail-safe"), "T10: a fail-safe document is refused in the preview as well");
+    }
+
+    // T9-T12: S7_Safety only counts in an attribute key position.
+    private static void TestSimaticSdSafetyKeyPosition()
+    {
+        string dbBody = "\nVERSION : 0.1\nSTRUCT\n  x : Bool;\nEND_STRUCT;\nBEGIN\nEND_DATA_BLOCK\n";
+        SdDeclarationInfo named = SimaticSdLogic.ParseDeclaration("{ S7_Optimized := \"TRUE\" }\nDATA_BLOCK \"S7_Safety\"" + dbBody);
+        Check(!named.IsSafety && named.Name == "S7_Safety" && named.Kind == "DB", "T9: a standard DB named \"S7_Safety\" stays standard");
+        Check(!SimaticSdLogic.ParseDeclaration("{ S7_Optimized := \"TRUE\"; S7_Comment := \"siehe S7_Safety\" }\nDATA_BLOCK \"DB_A\"" + dbBody).IsSafety, "T9: S7_Safety in a quoted attribute value is text");
+        Check(!SimaticSdLogic.ParseDeclaration("{\r\n    S7_EditorMode := \"SCL\";\r\n    S7_Author := \"S7_Safety\";\r\n    S7_Optimized := \"TRUE\"\r\n}\r\n" + FbBody).IsSafety, "T9: author S7_Safety written by TIA Portal is text (Codex finding)");
+        Check(!SimaticSdLogic.ParseDeclaration("DATA_BLOCK \"DB_B\"\nVERSION : 0.1\nSTRUCT\n  s : String := 'x$' { S7_Safety := \"TRUE\" } $$';\nEND_STRUCT;\nBEGIN\nEND_DATA_BLOCK\n").IsSafety, "T9: an escaped literal with an apparent attribute is text");
+        Check(!SimaticSdLogic.ParseDeclaration("FUNCTION_BLOCK \"FB_V\"\nVAR\n  S7_Safety : Bool;\nEND_VAR\nBEGIN\n  #S7_Safety := TRUE;\nEND_FUNCTION_BLOCK\n").IsSafety, "T9: a variable named S7_Safety is not an attribute");
+
+        Check(SimaticSdLogic.ParseDeclaration("{ S7_Comment := \"S7_Safety\"; S7_Safety := \"TRUE\"; S7_Author := \"S7_Safety\" }\nDATA_BLOCK \"F_A\"" + dbBody).IsSafety, "T10: a real TRUE key between harmless mentions is safety");
+        Check(SimaticSdLogic.ParseDeclaration("{ S7_Safety := \"True\"; S7_Comment := \"S7_Safety := FALSE\" }\nDATA_BLOCK \"F_B\"" + dbBody).IsSafety, "T10: a real key before a misleading value is safety");
+        Check(!SimaticSdLogic.ParseDeclaration("{ S7_Author := \"S7_Safety\"; S7_Safety := \"False\" }\nDATA_BLOCK \"DB_C\"" + dbBody).IsSafety, "T10: a real FALSE key is standard");
+        var registry = new ToolRegistry();
+        int before = TransactionRequests();
+        string refused = ImportSd(registry, "{ S7_Comment := \"x\"; S7_Safety := \"TRUE\" }\nDATA_BLOCK \"F_D\"" + dbBody, "false");
+        Check(refused.Contains("fail-safe") && TransactionRequests() == before + 1 && !refused.Contains("No transaction is active"), "T10: a fail-safe document is refused before the write check");
+
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("{ S7_X := S7_Safety }\n" + FbBody), "T11: S7_Safety as an attribute value is unclassifiable", "not an attribute name");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("{ S7_Safety := \"TRUE\"; S7_Safety := \"FALSE\" }\n" + FbBody), "T11: contradicting values are unclassifiable", "both TRUE and FALSE");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("{ S7_Optimized := \"TRUE\"\n" + FbBody), "T11: an unclosed attribute block is unclassifiable", "not closed");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("{ S7_Safety := TRUE }\n" + FbBody), "T11: an unquoted value is unclassifiable", "S7_Safety");
+        Check(!SimaticSdLogic.ParseDeclaration("{ S7_Optimized := \"TRUE\" } // { S7_Safety := \"True\" }\n" + FbBody).IsSafety, "T11: a commented-out attribute is ignored");
+
+        // T12: the import gets the declaration as given (minus a leading BOM), comments and literals included.
+        string declaration = "\uFEFF// keep me\r\n{ S7_Author := \"S7_Safety\" }\r\nFUNCTION_BLOCK \"FB_K\"\r\nVAR\r\n  s : String := '(* x *)';\r\nEND_VAR\r\nBEGIN\r\nEND_FUNCTION_BLOCK\r\n";
+        string directory = Path.Combine(_temporary, "sd-import-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        typeof(TiaManager).GetMethod("WriteSdImportDocuments", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { directory, "import", declaration, "\uFEFFMultiLingualTexts: []\r\n" });
+        byte[] written = File.ReadAllBytes(Path.Combine(directory, "import.s7dcl"));
+        Check(written.SequenceEqual(new UTF8Encoding(false).GetBytes(declaration.Substring(1))), "T12: the import file is the input without the BOM, byte for byte");
+        Check(File.ReadAllText(Path.Combine(directory, "import.s7res")) == "MultiLingualTexts: []\r\n", "T12: the resources are written without the BOM");
+        Directory.Delete(directory, true);
+    }
+
+    // T13-T17: mandatory checks after the import run inside the transaction; a failed read rolls back.
+    private sealed class StatefulScope : IProjectTransactionScope
+    {
+        public readonly Dictionary<string, string> State;
+        private readonly Dictionary<string, string> _snapshot;
+        public readonly List<string> Log;
+        public int Commits;
+        public int Rollbacks;
+        public bool FailDispose;
+        private bool _commit;
+        public StatefulScope(Dictionary<string, string> state, List<string> log)
+        {
+            State = state;
+            _snapshot = new Dictionary<string, string>(state);
+            Log = log;
+        }
+        public bool CanCommit { get { return true; } }
+        public void CommitOnDispose() { _commit = true; }
+        public void Dispose()
+        {
+            if (_commit) { Commits++; Log.Add("commit"); return; }
+            if (FailDispose) throw new InvalidOperationException("rollback failed");
+            Rollbacks++;
+            Log.Add("rollback");
+            State.Clear();
+            foreach (KeyValuePair<string, string> entry in _snapshot) State[entry.Key] = entry.Value;
+        }
+    }
+
+    private static SdPostCheckAccess Access(StatefulScope scope, string name, string fault)
+    {
+        var access = new SdPostCheckAccess();
+        access.FindImported = () => { scope.Log.Add("find"); return fault == "missing" || !scope.State.ContainsKey(name) ? null : (object)name; };
+        access.ReadConsistent = o =>
+        {
+            scope.Log.Add("consistent");
+            if (fault == "consistent-throws") throw new InvalidOperationException("attribute read failed");
+            if (fault == "consistent-null") return null;
+            return fault != "inconsistent";
+        };
+        access.ReadNumber = o =>
+        {
+            scope.Log.Add("number");
+            if (fault == "number-throws") throw new InvalidOperationException("number read failed");
+            if (fault == "number-null") return null;
+            return 5;
+        };
+        access.ReadLanguage = o => "SCL";
+        access.KindOf = o => "FB";
+        access.OtherBlocksOfKind = (o, kind) =>
+        {
+            scope.Log.Add("collision");
+            if (fault == "collision-throws") throw new InvalidOperationException("enumeration failed");
+            if (fault == "collision") return new[] { new KeyValuePair<string, int?>("FB_Other", 5) };
+            if (fault == "collision-unreadable") return new[] { new KeyValuePair<string, int?>("FB_X", null) };
+            return new KeyValuePair<string, int?>[0];
+        };
+        return access;
+    }
+
+    private static SdImportResult ImportWithChecks(StatefulScope scope, string name, bool isType, string fault, out ProjectTransactionOutcome outcome)
+    {
+        SdImportResult result = new SdImportResult { Name = name, Kind = isType ? "UDT" : "FB" };
+        RunCoreFor(() => scope, () =>
+        {
+            scope.Log.Add("import");
+            scope.State[name] = "new";
+            SimaticSdLogic.ApplySdPostChecks(result, isType, "PLC_1", Access(scope, name, fault));
+            return "ok";
+        }, ProjectA, out outcome);
+        return result;
+    }
+
+    private static void TestSimaticSdPostChecks()
+    {
+        ProjectTransactionOutcome outcome;
+        var log = new List<string>();
+        var scope = new StatefulScope(new Dictionary<string, string>(), log);
+        SdImportResult ok = ImportWithChecks(scope, "FB_New", false, "", out outcome);
+        Check(string.Join(",", log.ToArray()) == "import,find,consistent,number,collision,commit", "T13: import, find, consistency, number, collision check, commit (" + string.Join(",", log.ToArray()) + ")");
+        Check(ok.Imported && ok.IsConsistent == true && ok.Number == 5 && scope.Commits == 1 && scope.State["FB_New"] == "new" && outcome == ProjectTransactionOutcome.Committed, "T13: one commit with the change kept");
+
+        foreach (string fault in new[] { "missing", "number-throws", "number-null", "consistent-throws", "consistent-null" })
+        {
+            foreach (bool replace in new[] { false, true })
+            {
+                var state = new Dictionary<string, string>();
+                if (replace) state["FB_Pump"] = "old";
+                log = new List<string>();
+                scope = new StatefulScope(state, log);
+                string label = "T14/T15 " + fault + (replace ? " (override)" : " (new)") + ": ";
+                SdImportResult result = null;
+                ProjectTransactionOutcome failed;
+                Throws<InvalidOperationException>(() => { result = ImportWithChecks(scope, "FB_Pump", false, fault, out failed); }, label + "the failed check is reported", "Post-import check failed");
+                Check(log[0] == "import" && scope.Commits == 0 && scope.Rollbacks == 1, label + "imported, then exactly one rollback and no commit");
+                Check(replace ? state.Count == 1 && state["FB_Pump"] == "old" : state.Count == 0, label + "the previous state is back");
+            }
+        }
+        try
+        {
+            ImportWithChecks(new StatefulScope(new Dictionary<string, string>(), new List<string>()), "FB_Pump", false, "number-throws", out outcome);
+        }
+        catch (InvalidOperationException error)
+        {
+            Check(error.Message.Contains("'FB_Pump'") && error.Message.Contains("block number") && error.Message.Contains("number read failed"), "T14: the error names object, check and cause");
+        }
+
+        // T16: the check fails and the rollback cannot be confirmed.
+        scope = new StatefulScope(new Dictionary<string, string>(), new List<string>()) { FailDispose = true };
+        StatefulScope failing = scope;
+        Throws<ProjectTransactionUncertainException>(() => ImportWithChecks(failing, "FB_Pump", false, "consistent-throws", out outcome), "T16: rollback failure is reported as uncertain", "could not be confirmed");
+        try { ImportWithChecks(new StatefulScope(new Dictionary<string, string>(), new List<string>()) { FailDispose = true }, "FB_Pump", false, "consistent-throws", out outcome); }
+        catch (ProjectTransactionUncertainException error)
+        {
+            Check(error.Message.Contains("Post-import check failed") && error.Message.Contains("rollback failed") && !error.Message.Contains("project is unchanged"), "T16: both causes, no claim of a restored project");
+        }
+        Check(failing.Commits == 0, "T16: nothing committed");
+
+        // T17: object-dependent checks.
+        log = new List<string>();
+        scope = new StatefulScope(new Dictionary<string, string>(), log);
+        SdImportResult type = ImportWithChecks(scope, "UDT_A", true, "inconsistent", out outcome);
+        Check(!log.Contains("number") && !log.Contains("collision") && type.Number == null, "T17: a PLC data type has no number check");
+        Check(type.IsConsistent == false && type.Warnings.Any(w => w.Contains("inconsistent")) && scope.Commits == 1, "T17: a read false is a result, not a failure");
+        SdImportResult collision = ImportWithChecks(new StatefulScope(new Dictionary<string, string>(), new List<string>()), "FB_C", false, "collision", out outcome);
+        Check(collision.Warnings.Any(w => w.Contains("also used by FB_Other")), "T17: a real number collision is reported");
+        SdImportResult partial = ImportWithChecks(new StatefulScope(new Dictionary<string, string>(), new List<string>()), "FB_D", false, "collision-unreadable", out outcome);
+        Check(partial.Warnings.Any(w => w.Contains("incomplete") && w.Contains("FB_X")), "T17: an unreadable number makes the collision check visibly incomplete");
+        SdImportResult skipped = ImportWithChecks(new StatefulScope(new Dictionary<string, string>(), new List<string>()), "FB_E", false, "collision-throws", out outcome);
+        Check(skipped.Imported && skipped.Warnings.Any(w => w.Contains("could not be run")), "T17: a failed collision check is visible, not reported as no collision");
     }
 }
