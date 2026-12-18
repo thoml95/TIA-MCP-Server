@@ -11,7 +11,7 @@ namespace TiaOpennessMcp.Tia
         // "OB", "FB", "FC", "DB" or "UDT".
         public string Kind { get; set; } = "";
         public string Name { get; set; } = "";
-        // True when the header pragmas carry S7_Safety := "TRUE" (fail-safe block).
+        // True when an S7_Safety pragma outside comments says "TRUE" (fail-safe block).
         public bool IsSafety { get; set; }
     }
 
@@ -20,9 +20,6 @@ namespace TiaOpennessMcp.Tia
     /// </summary>
     public static class SimaticSdLogic
     {
-        private static readonly Regex LineCommentRegex = new Regex(@"//[^\r\n]*", RegexOptions.Compiled);
-        private static readonly Regex BlockCommentRegex = new Regex(@"\(\*.*?\*\)", RegexOptions.Compiled | RegexOptions.Singleline);
-        private static readonly Regex StringLiteralRegex = new Regex(@"'(?:[^'$]|\$.)*'", RegexOptions.Compiled);
 
         private static readonly Regex BlockDeclarationRegex = new Regex(
             @"^[ \t]*(?<kind>ORGANIZATION_BLOCK|FUNCTION_BLOCK|FUNCTION|DATA_BLOCK)[ \t]+(?:""(?<quoted>[^""\r\n]+)""|(?<ident>[A-Za-z_][A-Za-z0-9_]*))",
@@ -32,22 +29,22 @@ namespace TiaOpennessMcp.Tia
             @"^[ \t]*TYPE\b\s*(?:\{[^}]*\}\s*)?(?:""(?<quoted>[^""\r\n]+)""|(?<ident>[A-Za-z_][A-Za-z0-9_]*))\s*(?:\{[^}]*\}\s*)?:",
             RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.IgnoreCase);
 
-        private static readonly Regex SafetyPragmaRegex = new Regex(
-            @"S7_Safety\s*:=\s*""\s*TRUE\s*""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        // Every S7_Safety pragma outside comments; the value must be a double-quoted TRUE or FALSE.
+        private static readonly Regex SafetyKeywordRegex = new Regex(@"\bS7_Safety\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex SafetyAssignmentRegex = new Regex(
+            @"\GS7_Safety\s*:=\s*""\s*(?<value>TRUE|FALSE)\s*""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         /// <summary>
         /// Reads the declared object from a .s7dcl document. Throws ArgumentException unless the document declares
-        /// exactly one ORGANIZATION_BLOCK, FUNCTION_BLOCK, FUNCTION, DATA_BLOCK or TYPE.
+        /// exactly one ORGANIZATION_BLOCK, FUNCTION_BLOCK, FUNCTION, DATA_BLOCK or TYPE, and when the document cannot be
+        /// classified reliably as standard or fail-safe (unterminated comment or literal, S7_Safety without a TRUE/FALSE value).
         /// </summary>
         public static SdDeclarationInfo ParseDeclaration(string? declaration)
         {
             if (string.IsNullOrWhiteSpace(declaration))
                 throw new ArgumentException("The .s7dcl document is empty.");
 
-            string text = declaration!.TrimStart('\uFEFF');
-            text = BlockCommentRegex.Replace(text, string.Empty);
-            text = LineCommentRegex.Replace(text, string.Empty);
-            text = StringLiteralRegex.Replace(text, "''");
+            string text = MaskCommentsAndStrings(declaration!.TrimStart('\uFEFF'));
 
             MatchCollection blocks = BlockDeclarationRegex.Matches(text);
             MatchCollection types = TypeDeclarationRegex.Matches(text);
@@ -62,14 +59,97 @@ namespace TiaOpennessMcp.Tia
             string name = match.Groups["quoted"].Success ? match.Groups["quoted"].Value : match.Groups["ident"].Value;
             string kind = blocks.Count == 1 ? KindOf(match.Groups["kind"].Value) : "UDT";
 
-            // Header pragmas: everything before the declaration keyword (the leading { ... } block).
-            string header = text.Substring(0, match.Index);
             return new SdDeclarationInfo
             {
                 Kind = kind,
                 Name = name.Trim(),
-                IsSafety = SafetyPragmaRegex.IsMatch(header)
+                IsSafety = DetectSafety(text)
             };
+        }
+
+        private enum ScanState { Code, LineComment, ParenComment, SlashComment, SingleQuoted, DoubleQuoted }
+
+        /// <summary>
+        /// Deterministic scanner for the comment and literal syntax of SIMATIC SD / SCL: // line comments, (* *) and /* */
+        /// block comments (not nested), '...' string literals with $ escapes ($' $$ $N ...) and "..." quoted names and
+        /// pragma values (no escapes). Comment text and the inside of '...' literals are replaced by spaces of the same
+        /// length (line breaks are kept), so offsets, lines and token boundaries stay as they were; "..." text is kept.
+        /// A comment marker inside a literal, a quoted name or another comment opens nothing. An unterminated block
+        /// comment, literal or quoted name throws ArgumentException: such a document cannot be classified reliably.
+        /// </summary>
+        public static string MaskCommentsAndStrings(string text)
+        {
+            var output = new char[text.Length];
+            ScanState state = ScanState.Code;
+            int openedAt = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                char next = i + 1 < text.Length ? text[i + 1] : '\0';
+                bool lineBreak = c == '\r' || c == '\n';
+                switch (state)
+                {
+                    case ScanState.Code:
+                        if (c == '/' && next == '/') { state = ScanState.LineComment; output[i] = ' '; output[++i] = ' '; }
+                        else if (c == '(' && next == '*') { state = ScanState.ParenComment; openedAt = i; output[i] = ' '; output[++i] = ' '; }
+                        else if (c == '/' && next == '*') { state = ScanState.SlashComment; openedAt = i; output[i] = ' '; output[++i] = ' '; }
+                        else if (c == '\'') { state = ScanState.SingleQuoted; openedAt = i; output[i] = c; }
+                        else if (c == '"') { state = ScanState.DoubleQuoted; openedAt = i; output[i] = c; }
+                        else output[i] = c;
+                        break;
+                    case ScanState.LineComment:
+                        if (lineBreak) { state = ScanState.Code; output[i] = c; }
+                        else output[i] = ' ';
+                        break;
+                    case ScanState.ParenComment:
+                    case ScanState.SlashComment:
+                        char close = state == ScanState.ParenComment ? ')' : '/';
+                        if (c == '*' && next == close) { state = ScanState.Code; output[i] = ' '; output[++i] = ' '; }
+                        else output[i] = lineBreak ? c : ' ';
+                        break;
+                    case ScanState.SingleQuoted:
+                        if (lineBreak) throw Unclassifiable("a string literal opened at line " + LineOf(text, openedAt) + " is not closed on its line");
+                        if (c == '$' && next != '\0' && next != '\r' && next != '\n') { output[i] = ' '; output[++i] = ' '; }
+                        else if (c == '\'') { state = ScanState.Code; output[i] = c; }
+                        else output[i] = ' ';
+                        break;
+                    case ScanState.DoubleQuoted:
+                        if (lineBreak) throw Unclassifiable("a quoted name or pragma value opened at line " + LineOf(text, openedAt) + " is not closed on its line");
+                        if (c == '"') state = ScanState.Code;
+                        output[i] = c;
+                        break;
+                }
+            }
+            if (state == ScanState.ParenComment || state == ScanState.SlashComment)
+                throw Unclassifiable("the block comment opened at line " + LineOf(text, openedAt) + " is not closed");
+            if (state == ScanState.SingleQuoted || state == ScanState.DoubleQuoted)
+                throw Unclassifiable("the literal opened at line " + LineOf(text, openedAt) + " is not closed");
+            return new string(output);
+        }
+
+        // True when any S7_Safety pragma outside comments says TRUE. Any S7_Safety outside comments whose value is not
+        // a double-quoted TRUE or FALSE makes the document unclassifiable (ArgumentException), so it is never imported.
+        private static bool DetectSafety(string maskedText)
+        {
+            bool safety = false;
+            foreach (Match keyword in SafetyKeywordRegex.Matches(maskedText))
+            {
+                Match assignment = SafetyAssignmentRegex.Match(maskedText, keyword.Index);
+                if (!assignment.Success)
+                    throw Unclassifiable("the S7_Safety pragma at line " + LineOf(maskedText, keyword.Index) + " has no double-quoted TRUE or FALSE value");
+                if (string.Equals(assignment.Groups["value"].Value, "TRUE", StringComparison.OrdinalIgnoreCase)) safety = true;
+            }
+            return safety;
+        }
+
+        private static ArgumentException Unclassifiable(string reason) =>
+            new ArgumentException("The .s7dcl document cannot be classified reliably as standard or fail-safe: " + reason + ". Nothing was imported.");
+
+        private static int LineOf(string text, int index)
+        {
+            int line = 1;
+            for (int i = 0; i < index && i < text.Length; i++) if (text[i] == '\n') line++;
+            return line;
         }
 
         private static string KindOf(string keyword)
@@ -125,6 +205,16 @@ namespace TiaOpennessMcp.Tia
                        "Pass allow_ob: true to import it anyway, or use tia_import_block (SimaticML) / tia_import_scl_block, which keep the OB type.";
             return null;
         }
+
+        /// <summary>
+        /// Null when a writing SIMATIC SD import may start, else the reason it is refused: the import is only atomic when
+        /// it runs inside a TIA Portal project transaction, so without one nothing is written. A dry run only reads.
+        /// </summary>
+        public static string? CheckWriteTransaction(bool dryRun, bool inProjectTransaction) =>
+            dryRun || inProjectTransaction
+                ? null
+                : "tia_import_sd_block writes only inside a TIA Portal project transaction, so that a failed import or a failed check after it leaves the project unchanged. " +
+                  "No transaction is active: attach to TIA Portal with tia_connect and keep \"useTransactions\": true in the \"tia\" section of config.json (dry_run works without). Nothing was imported.";
 
         /// <summary>Returns "fail", "skip" or "activate" for the inactive_cultures parameter.</summary>
         public static string NormalizeInactiveCultures(string? value)

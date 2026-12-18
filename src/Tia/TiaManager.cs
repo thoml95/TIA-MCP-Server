@@ -508,8 +508,12 @@ namespace TiaOpennessMcp.Tia
             bool includeXml = false,
             bool withDependencies = false)
         {
-            var plc = FindPlc(plcName);
             string requested = NormalizeBlockCodeFormatRequest(format);
+            // Validated before TIA Portal is touched: SIMATIC SD cannot carry dependencies.
+            string? dependencyError = SimaticSdDependencyError(requested, withDependencies);
+            if (dependencyError != null)
+                throw new ArgumentException(dependencyError);
+            var plc = FindPlc(plcName);
             // Blocks first; a PLC data type (UDT) of that name is used only when no block matches.
             PlcBlock? targetBlock = ResolveBlockForCode(plc, blockName);
             PlcType? targetType = targetBlock == null ? ResolveTypeForCode(plc, blockName) : null;

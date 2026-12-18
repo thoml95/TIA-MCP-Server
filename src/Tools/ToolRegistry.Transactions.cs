@@ -72,6 +72,10 @@ namespace TiaOpennessMcp.Tools
 
         private readonly bool _wrapProjectMutations;
 
+        // A failed start changed nothing and says so itself; an unconfirmed rollback must not be reported as one.
+        private static bool IsRollbackGuaranteed(Exception ex) =>
+            !(ex is OutOfMemoryException) && !(ex is ProjectTransactionStartException) && !(ex is ProjectTransactionUncertainException);
+
         private CallToolResult InvokeHandler(string toolName, Func<JsonElement?, CallToolResult> handler, JsonElement? args)
         {
             if (!_wrapProjectMutations)
@@ -83,7 +87,7 @@ namespace TiaOpennessMcp.Tools
                 {
                     return TiaManager.Instance.RunSerializedProjectMutation(() => handler(args));
                 }
-                catch (Exception ex) when (TiaManager.Instance.UseProjectTransactions && TiaManager.Instance.IsConnected && !(ex is OutOfMemoryException))
+                catch (Exception ex) when (TiaManager.Instance.UseProjectTransactions && TiaManager.Instance.IsConnected && IsRollbackGuaranteed(ex))
                 {
                     throw new ProjectTransactionRolledBackException(ex);
                 }
@@ -105,7 +109,7 @@ namespace TiaOpennessMcp.Tools
                     r => !r.IsError,
                     out outcome);
             }
-            catch (Exception ex) when (TiaManager.Instance.UseProjectTransactions && TiaManager.Instance.IsConnected && !(ex is OutOfMemoryException))
+            catch (Exception ex) when (TiaManager.Instance.UseProjectTransactions && TiaManager.Instance.IsConnected && IsRollbackGuaranteed(ex))
             {
                 throw new ProjectTransactionRolledBackException(ex);
             }

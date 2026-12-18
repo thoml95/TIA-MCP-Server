@@ -16,7 +16,9 @@ namespace TiaOpennessMcp.Tools
                 "given inline (s7dcl_content, s7res_content) or as a server-local .s7dcl file (file_path; a .s7res file of the same name next to it is used too). tia_get_block_code with format 'sd' returns both documents. " +
                 "SIMATIC SD (TIA Portal V21) covers LAD, FBD, SCL, mixed-language blocks, DBs and UDTs, not STL or GRAPH. It is not lossless: OBs are imported as program cycle OBs with an automatic number (refused unless allow_ob is true), " +
                 "and the IEC check, alarms, supervisions and some block attributes are not part of the format. An existing object of the same name is replaced where it is (ImportDocumentOptions.Override). " +
-                "Fail-safe (S7_Safety) objects and know-how protected objects are refused. The import runs in a project transaction, so a failed import leaves the project unchanged. " +
+                "Fail-safe (S7_Safety) objects and know-how protected objects are refused, and so is a document whose comments or literals are not closed (it cannot be classified as standard or fail-safe). " +
+                "A writing import only runs inside a TIA Portal project transaction (config.json tia.useTransactions true, the default); without one it is refused before anything changes. " +
+                "The import and the checks after it run in that transaction, so a failed import leaves the project unchanged; if TIA Portal cannot confirm the rollback, the error says so. " +
                 "It does not compile: when the result has IsConsistent false, run tia_compile. dry_run checks everything without changing the project.",
                 schema =>
                 {
@@ -33,10 +35,12 @@ namespace TiaOpennessMcp.Tools
                         Enum = new List<string> { "fail", "skip", "activate" },
                         Default = "fail"
                     };
-                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Only parse and check: report what would be created or replaced, change nothing (default false).", Default = false };
+                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Only parse and check: report what would be created or replaced, change nothing (default false). Must be a JSON boolean; any other value is rejected. Works without a transaction.", Default = false };
                 },
                 args =>
                 {
+                    // Validated first: a mistyped dry_run (e.g. "true") must never fall back to a real import.
+                    bool dryRun = GetStrictBoolProp(args, "dry_run", false);
                     PlcImportSourceResult source = PlcImportSource.Resolve(
                         GetStringProp(args, "s7dcl_content"), GetStringProp(args, "file_path"), "s7dcl_content", new[] { ".s7dcl" }, readText: true);
                     string? resources = GetStringProp(args, "s7res_content");
@@ -52,7 +56,7 @@ namespace TiaOpennessMcp.Tools
                         resources,
                         GetStringProp(args, "folder"),
                         GetBoolProp(args, "allow_ob", false),
-                        GetBoolProp(args, "dry_run", false),
+                        dryRun,
                         GetStringProp(args, "inactive_cultures"),
                         source.FullPath);
                     return CallToolResult.Json(result);
