@@ -289,35 +289,18 @@ namespace TiaOpennessMcp.Tia
             string root = Path.GetFullPath(outputDirectory);
             Directory.CreateDirectory(root);
 
-            var report = new ProjectExportResult { OutputDirectory = root };
-            var files = new SortedSet<string>(StringComparer.Ordinal);
+            var book = new ProjectExportBook(root, removeStale);
+            var report = book.Report;
 
-            void Record(string rel, bool changed)
-            {
-                files.Add(rel);
-                if (changed) report.Changed++; else report.Unchanged++;
-            }
+            void Record(string rel, bool changed) => book.Record(rel, changed);
 
-            void Try(string what, Action action)
-            {
-                try { action(); }
-                catch (Exception ex) when (ex is EngineeringException || ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
-                {
-                    report.Errors.Add($"{what}: {ex.Message}");
-                }
-            }
+            void Try(string what, Action action) => book.Try(what, action, ex => ex is EngineeringException);
 
             void RecordSd(PlcBlock? block, PlcType? type, string baseRel)
             {
                 string name = block != null ? block.Name : type!.Name;
-                bool first = true;
-                foreach (var written in ExportSdToTree(block, type, Path.Combine(root, baseRel)))
-                {
-                    Record(baseRel + written.Extension, written.Changed);
-                    if (first)
-                        foreach (string message in written.Messages) report.Warnings.Add($"SIMATIC SD {name}: {message}");
-                    first = false;
-                }
+                var sd = ReadSdDocuments(block, type);
+                book.RecordSd(baseRel, name, sd.Declaration, sd.Resources, sd.Messages);
             }
 
             var plcs = new List<PlcSoftware>();
@@ -340,8 +323,6 @@ namespace TiaOpennessMcp.Tia
                         report.Blocks++;
                         string language = block.ProgrammingLanguage.ToString();
                         string? sdUnsupported = writeSd ? SimaticSdUnsupportedReason(language) : null;
-                        if (sdUnsupported != null)
-                            report.Warnings.Add($"block {block.Name}: {sdUnsupported}; written as SimaticML .xml instead.");
                         // Know-how protected blocks fail in every format; the SimaticML export already reports them.
                         bool skipSd = writeSd && sdUnsupported == null && ((bool?)GetSafeAttributeObj(block, "IsKnowHowProtected") ?? false);
                         if (skipSd && !writeXml)
@@ -352,6 +333,9 @@ namespace TiaOpennessMcp.Tia
                             {
                                 bool changed = ExportViaTemp(f => block.Export(f, ExportOptions.WithDefaults), Path.Combine(root, baseRel + ".xml"), NormalizeSimaticMl);
                                 Record(baseRel + ".xml", changed);
+                                // The fallback is reported only once the SimaticML file was actually written.
+                                if (sdUnsupported != null)
+                                    report.Warnings.Add($"block {block.Name}: {sdUnsupported}; written as SimaticML .xml instead.");
                             });
                         }
                         if (writeSd && sdUnsupported == null && !skipSd)
@@ -434,49 +418,7 @@ namespace TiaOpennessMcp.Tia
                 });
             }
 
-            // Manifest without timestamps: a re-export of an unchanged project leaves the folder byte-identical.
-            string manifestPath = Path.Combine(root, "tia-export.json");
-            var oldFiles = new List<string>();
-            if (File.Exists(manifestPath))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
-                    if (doc.RootElement.TryGetProperty("files", out var arr))
-                        oldFiles = arr.EnumerateArray().Select(e => e.GetString() ?? "").Where(s => s.Length > 0).ToList();
-                }
-                catch (JsonException) { }
-            }
-
-            if (removeStale)
-            {
-                foreach (var rel in oldFiles.Where(f => !files.Contains(f)))
-                {
-                    var full = Path.GetFullPath(Path.Combine(root, rel));
-                    if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
-                    // Failed exports keep their previous file instead of silently dropping it.
-                    if (report.Errors.Any(e => e.IndexOf(Path.GetFileNameWithoutExtension(rel), StringComparison.Ordinal) >= 0)) { files.Add(rel); continue; }
-                    if (File.Exists(full)) { File.Delete(full); report.Removed.Add(rel); }
-                }
-            }
-
-            var manifest = new
-            {
-                project = _project!.Name,
-                generator = "TIA-MCP-Server tia_export_project_files",
-                errors = report.Errors.OrderBy(e => e, StringComparer.Ordinal).ToList(),
-                files = files.ToList()
-            };
-            string manifestJson = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }).Replace("\r\n", "\n") + "\n";
-            if (!File.Exists(manifestPath) || File.ReadAllText(manifestPath) != manifestJson)
-                File.WriteAllText(manifestPath, manifestJson, new UTF8Encoding(false));
-
-            report.Files = files.Count;
-            report.Success = report.Errors.Count == 0;
-            report.Message = report.Success
-                ? $"Exported {files.Count} files ({report.Changed} changed, {report.Unchanged} unchanged, {report.Removed.Count} removed)."
-                : $"Exported {files.Count} files with {report.Errors.Count} errors. Inconsistent or know-how protected blocks cannot be exported; compile the PLC (tia_compile) and run again.";
-            return report;
+            return book.Finish(_project!.Name);
         }
 
         #endregion
@@ -529,7 +471,10 @@ namespace TiaOpennessMcp.Tia
             };
         }
 
-        public ConnectionResult RetrieveProject(string archivePath, string targetDirectory, bool closeCurrent)
+        public ConnectionResult RetrieveProject(string archivePath, string targetDirectory, bool closeCurrent) =>
+            RunProjectSwitch(() => RetrieveProjectCore(archivePath, targetDirectory, closeCurrent));
+
+        private ConnectionResult RetrieveProjectCore(string archivePath, string targetDirectory, bool closeCurrent)
         {
             if (_tiaPortal == null)
                 throw new InvalidOperationException("Not attached to TIA Portal. Call tia_list_processes and tia_connect first.");

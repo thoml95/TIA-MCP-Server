@@ -19,7 +19,9 @@ namespace TiaOpennessMcp.Tools
                 "Fail-safe (S7_Safety) objects and know-how protected objects are refused, and so is a document whose comments or literals are not closed (it cannot be classified as standard or fail-safe). " +
                 "A writing import only runs inside a TIA Portal project transaction (config.json tia.useTransactions true, the default); without one it is refused before anything changes. " +
                 "The import and the checks after it run in that transaction, so a failed import leaves the project unchanged; if TIA Portal cannot confirm the rollback, the error says so. " +
-                "It does not compile: when the result has IsConsistent false, run tia_compile. dry_run checks everything without changing the project.",
+                "It does not compile: when the result has IsConsistent false, run tia_compile. " +
+                "dry_run parses the declaration and checks the target and the refusal rules without a transaction and without changing the project; TIA Portal's own syntax and language checks only run in the real import. " +
+                "After a writing import the object must be found and its consistency state (and for blocks the number) must be readable; otherwise the import is rolled back.",
                 schema =>
                 {
                     schema.Properties["s7dcl_content"] = new ToolProperty { Type = "string", Description = "The .s7dcl document declaring exactly one ORGANIZATION_BLOCK, FUNCTION_BLOCK, FUNCTION, DATA_BLOCK or TYPE. Use this or file_path, not both." };
@@ -35,12 +37,12 @@ namespace TiaOpennessMcp.Tools
                         Enum = new List<string> { "fail", "skip", "activate" },
                         Default = "fail"
                     };
-                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Only parse and check: report what would be created or replaced, change nothing (default false). Must be a JSON boolean; any other value is rejected. Works without a transaction.", Default = false };
+                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Only parse and check the declaration, the target and the refusal rules: report what would be created or replaced, change nothing (default false). TIA Portal's syntax and language checks only run in the real import. Must be a JSON boolean; any other value is rejected before anything else. Runs without a write transaction.", Default = false };
                 },
                 args =>
                 {
                     // Validated first: a mistyped dry_run (e.g. "true") must never fall back to a real import.
-                    bool dryRun = GetStrictBoolProp(args, "dry_run", false);
+                    bool dryRun = IsSdImportDryRun(args);
                     PlcImportSourceResult source = PlcImportSource.Resolve(
                         GetStringProp(args, "s7dcl_content"), GetStringProp(args, "file_path"), "s7dcl_content", new[] { ".s7dcl" }, readText: true);
                     string? resources = GetStringProp(args, "s7res_content");

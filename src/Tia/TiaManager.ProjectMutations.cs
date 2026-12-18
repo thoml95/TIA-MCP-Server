@@ -8,7 +8,10 @@ namespace TiaOpennessMcp.Tia
 {
     public partial class TiaManager
     {
-        public ProjectCreationResult CreateProject(string destinationLocation, string projectName)
+        public ProjectCreationResult CreateProject(string destinationLocation, string projectName) =>
+            RunProjectSwitch(() => CreateProjectCore(destinationLocation, projectName));
+
+        private ProjectCreationResult CreateProjectCore(string destinationLocation, string projectName)
         {
             if (_tiaPortal == null)
             {

@@ -106,6 +106,7 @@ internal static class PlcMetaTests
         CompileChecks();
         RegistryChecks();
         SdPairWriteChecks();
+        SdExportBookChecks();
         SdDependencyChecks();
     }
 
@@ -276,6 +277,7 @@ internal static class PlcMetaTests
             Check(Invoke("SimaticSdUnsupportedReason", language) == null, language + " may be exported as SIMATIC SD");
         foreach (string language in new[] { "STL", "F_STL", "GRAPH" })
             Check(((string)Invoke("SimaticSdUnsupportedReason", language)).Contains("not " + language), language + " is rejected for SIMATIC SD");
+        Check(!((string)Invoke("SimaticSdUnsupportedReason", "GRAPH")).Contains("'source'"), "GRAPH rejection does not suggest source (TIA generates none)");
         Check((string)Invoke("NormalizeExportBlockFormat", (string)null) == "simaticml", "export block_format defaults to simaticml");
         Check((string)Invoke("NormalizeExportBlockFormat", "SD") == "sd", "export block_format sd");
         Check((string)Invoke("NormalizeExportBlockFormat", "both") == "both", "export block_format both");
@@ -414,15 +416,17 @@ internal static class PlcMetaTests
             Check(File.ReadAllBytes(res).SequenceEqual(oldRes), "resources keep their previous state");
             Check(Directory.GetFiles(dir).Length == 1, "no temp files left when the first file was new");
 
-            // 3. Restore fails too: the error names the path and the backup is kept.
+            // 3. Restore fails too (the replaced first file is locked by another handle): the error names the
+            //    original error, the path and the backup, and the backup is kept and usable.
             File.WriteAllBytes(dcl, oldDcl);
             calls = 0;
+            FileStream[] holder = new FileStream[1];
             Action<string, string> lockFirst = (temp, target) =>
             {
                 calls++;
                 if (calls == 2) throw new IOException("simulated sharing violation");
                 RealReplace(temp, target);
-                File.SetAttributes(target, FileAttributes.ReadOnly);
+                holder[0] = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.None);
             };
             try
             {
@@ -433,10 +437,17 @@ internal static class PlcMetaTests
             {
                 Check(error.Message.Contains("simulated sharing violation") && error.Message.Contains(dcl) && error.Message.Contains(".bak-"), "restore failure names the original error, the path and the backup");
                 string[] backups = Directory.GetFiles(dir, "FB_Pump.s7dcl.bak-*");
-                Check(backups.Length == 1 && File.ReadAllBytes(backups[0]).SequenceEqual(oldDcl), "backup needed for the restore is kept");
+                Check(backups.Length == 1 && File.ReadAllBytes(backups[0]).SequenceEqual(oldDcl), "backup needed for the restore is kept and readable");
+                Check(error.Message.Contains(backups[0]), "restore failure names the kept backup");
+                if (holder[0] != null) holder[0].Dispose();
+                File.Copy(backups[0], dcl, true);
+                Check(File.ReadAllBytes(dcl).SequenceEqual(oldDcl), "the kept backup restores the original");
                 foreach (string backup in backups) File.Delete(backup);
             }
-            File.SetAttributes(dcl, FileAttributes.Normal);
+            finally
+            {
+                if (holder[0] != null) holder[0].Dispose();
+            }
             Check(Directory.GetFiles(dir, "*.tmp-*").Length == 0, "temp files removed after a failed restore");
 
             // 4. Both writes succeed: new contents, both changed, no temp files.
@@ -466,6 +477,209 @@ internal static class PlcMetaTests
         }
     }
 
+    // tia_export_project_files bookkeeping (ProjectExportBook, the same code ExportProjectFiles uses): an SD object
+    // that loses its .s7res, report counters, errors, stale cleanup and the manifest.
+    private const string PumpBase = "plc/PLC_1/blocks/FB_Pump";
+    private const string OtherBase = "plc/PLC_1/blocks/FB_Other";
+
+    private static void SdExportBookChecks()
+    {
+        string root = NewDir("tia-sd-book-");
+        try
+        {
+            // A. Two files become one, deleting the old resource fails (real sharing lock): both originals stay,
+            //    the error is reported, nothing of FB_Pump counts, the manifest keeps its entries, the cleanup leaves it alone.
+            SeedExport(root, true);
+            byte[] dclBefore = File.ReadAllBytes(PumpFile(root, ".s7dcl"));
+            byte[] resBefore = File.ReadAllBytes(PumpFile(root, ".s7res"));
+            ProjectExportResult report;
+            using (new FileStream(PumpFile(root, ".s7res"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                ProjectExportBook book = new ProjectExportBook(root, true);
+                RecordPump(book, "dcl v2", null, null, null);
+                RecordOther(book, "other v2");
+                report = book.Finish("Projekt1");
+            }
+            Check(File.ReadAllBytes(PumpFile(root, ".s7dcl")).SequenceEqual(dclBefore), "A: declaration restored byte-identical after the failed delete");
+            Check(File.ReadAllBytes(PumpFile(root, ".s7res")).SequenceEqual(resBefore), "A: resources kept byte-identical after the failed delete");
+            Check(report.Errors.Count == 1 && report.Errors[0].StartsWith("SIMATIC SD block FB_Pump:"), "A: the delete error is reported for FB_Pump");
+            Check(!report.Success, "A: the export reports failure");
+            Check(report.Changed == 1 && report.Unchanged == 0 && report.Removed.Count == 0, "A: only FB_Other counts, nothing removed");
+            List<string> manifest = ManifestFiles(root);
+            Check(manifest.Contains(PumpBase + ".s7dcl") && manifest.Contains(PumpBase + ".s7res") && manifest.Contains(OtherBase + ".s7dcl"), "A: manifest keeps FB_Pump's entries and lists FB_Other");
+            Check(report.Files == manifest.Count, "A: Files matches the manifest");
+            Check(File.ReadAllText(Path.Combine(root, OtherBase + ".s7dcl")) == "other v2", "A: FB_Other was written");
+            CheckNoOwnTempFiles(root, "A");
+
+            // B. Two files become one, deleting succeeds: only the declaration is left, the manifest entry is gone,
+            //    the removal counts once; a rerun changes nothing.
+            ProjectExportBook second = new ProjectExportBook(root, true);
+            RecordPump(second, "dcl v2", null, null, null);
+            RecordOther(second, "other v2");
+            report = second.Finish("Projekt1");
+            Check(File.ReadAllText(PumpFile(root, ".s7dcl")) == "dcl v2" && !File.Exists(PumpFile(root, ".s7res")), "B: new declaration written, old resources deleted");
+            Check(report.Errors.Count == 0 && report.Success, "B: no errors");
+            Check(report.Changed == 1 && report.Unchanged == 1, "B: declaration changed, FB_Other unchanged");
+            Check(report.Removed.Count == 1 && report.Removed[0] == PumpBase + ".s7res", "B: the resource removal counts exactly once");
+            Check(!ManifestFiles(root).Contains(PumpBase + ".s7res") && ManifestFiles(root).Contains(PumpBase + ".s7dcl"), "B: manifest drops the resource entry");
+            ProjectExportBook rerun = new ProjectExportBook(root, true);
+            RecordPump(rerun, "dcl v2", null, null, null);
+            RecordOther(rerun, "other v2");
+            report = rerun.Finish("Projekt1");
+            Check(report.Changed == 0 && report.Unchanged == 2 && report.Removed.Count == 0 && report.Success, "B: rerun without changes changes nothing");
+            CheckNoOwnTempFiles(root, "B");
+
+            // B2. Unchanged declaration, resources dropped: the declaration counts as unchanged, the removal once.
+            ClearDir(root);
+            SeedExport(root, true);
+            ProjectExportBook same = new ProjectExportBook(root, true);
+            RecordPump(same, "dcl v1", null, null, null);
+            RecordOther(same, "other v1");
+            report = same.Finish("Projekt1");
+            Check(File.ReadAllText(PumpFile(root, ".s7dcl")) == "dcl v1" && !File.Exists(PumpFile(root, ".s7res")), "B2: resources deleted with an unchanged declaration");
+            Check(report.Changed == 0 && report.Unchanged == 2 && report.Removed.Count == 1, "B2: unchanged declaration, one removal");
+            Check(!ManifestFiles(root).Contains(PumpBase + ".s7res"), "B2: manifest drops the resource entry");
+
+            // C1. remove_stale=false: the existing resource stays.
+            ClearDir(root);
+            SeedExport(root, true);
+            ProjectExportBook keep = new ProjectExportBook(root, false);
+            RecordPump(keep, "dcl v2", null, null, null);
+            report = keep.Finish("Projekt1");
+            Check(File.ReadAllBytes(PumpFile(root, ".s7res")).SequenceEqual(resBefore) && report.Removed.Count == 0 && report.Success, "C1: remove_stale=false keeps the resource");
+
+            // C2. A same-named .s7res the previous manifest does not list is not this tool's file: it stays.
+            ClearDir(root);
+            SeedExport(root, false);
+            File.WriteAllText(PumpFile(root, ".s7res"), "foreign");
+            ProjectExportBook foreign = new ProjectExportBook(root, true);
+            RecordPump(foreign, "dcl v2", null, null, null);
+            RecordOther(foreign, "other v1");
+            report = foreign.Finish("Projekt1");
+            Check(File.ReadAllText(PumpFile(root, ".s7res")) == "foreign" && report.Removed.Count == 0 && report.Success, "C2: unmanaged resource stays");
+            Check(!ManifestFiles(root).Contains(PumpBase + ".s7res"), "C2: unmanaged resource is not added to the manifest");
+
+            // D. Second replace fails after the first succeeded: both originals, report counters, errors and manifest;
+            //    another object in the same export is counted and listed.
+            ClearDir(root);
+            SeedExport(root, true);
+            int[] calls = new int[1];
+            Action<string, string> failSecond = (temp, target) =>
+            {
+                calls[0]++;
+                if (calls[0] == 2) throw new UnauthorizedAccessException("simulated read-only " + target);
+                RealReplace(temp, target);
+            };
+            ProjectExportBook rollback = new ProjectExportBook(root, true);
+            RecordPump(rollback, "dcl v2", "res v2", failSecond, null);
+            RecordOther(rollback, "other v2");
+            report = rollback.Finish("Projekt1");
+            Check(calls[0] == 2, "D: the first replace ran before the failure");
+            Check(File.ReadAllBytes(PumpFile(root, ".s7dcl")).SequenceEqual(dclBefore) && File.ReadAllBytes(PumpFile(root, ".s7res")).SequenceEqual(resBefore), "D: both originals byte-identical");
+            Check(report.Errors.Count == 1 && report.Errors[0].Contains("FB_Pump") && report.Errors[0].Contains("simulated read-only"), "D: error reported for FB_Pump");
+            Check(report.Changed == 1 && report.Unchanged == 0 && report.Removed.Count == 0, "D: only FB_Other counts");
+            manifest = ManifestFiles(root);
+            Check(manifest.Count == 3 && manifest.Contains(PumpBase + ".s7dcl") && manifest.Contains(PumpBase + ".s7res") && manifest.Contains(OtherBase + ".s7dcl"), "D: manifest keeps FB_Pump and lists FB_Other");
+            CheckNoOwnTempFiles(root, "D");
+
+            // E. A real read-only .s7res, both contents changed, two attempts: originals, ReadOnly flag, error and
+            //    directory stay; no own backups or temp files are left and a foreign backup is not touched.
+            ClearDir(root);
+            SeedExport(root, true);
+            string res = PumpFile(root, ".s7res");
+            string foreignBackup = res + ".bak-foreign";
+            File.WriteAllText(foreignBackup, "foreign backup");
+            File.SetAttributes(foreignBackup, FileAttributes.ReadOnly);
+            File.SetAttributes(res, FileAttributes.ReadOnly);
+            try
+            {
+                string[] before = Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => f).ToArray();
+                for (int attempt = 1; attempt <= 2; attempt++)
+                {
+                    ProjectExportBook readOnly = new ProjectExportBook(root, true);
+                    RecordPump(readOnly, "dcl v2", "res v2", null, null);
+                    RecordOther(readOnly, "other v1");
+                    report = readOnly.Finish("Projekt1");
+                    string label = "E" + attempt + ": ";
+                    Check(File.ReadAllBytes(PumpFile(root, ".s7dcl")).SequenceEqual(dclBefore) && File.ReadAllBytes(res).SequenceEqual(resBefore), label + "both originals byte-identical");
+                    Check((File.GetAttributes(res) & FileAttributes.ReadOnly) != 0, label + "the original keeps its ReadOnly flag");
+                    Check((File.GetAttributes(PumpFile(root, ".s7dcl")) & FileAttributes.ReadOnly) == 0, label + "the declaration keeps its attributes");
+                    Check(report.Errors.Count == 1 && report.Errors[0].Contains("FB_Pump") && report.Changed == 0, label + "the write error is reported, nothing counted");
+                    Check(ManifestFiles(root).Contains(PumpBase + ".s7res"), label + "manifest keeps the resource entry");
+                    string[] after = Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => f).ToArray();
+                    Check(after.SequenceEqual(before), label + "no new .bak-* or temp files (" + string.Join(", ", after.Except(before).Concat(before.Except(after)).Select(Path.GetFileName).ToArray()) + ")");
+                    Check(File.ReadAllText(foreignBackup) == "foreign backup" && (File.GetAttributes(foreignBackup) & FileAttributes.ReadOnly) != 0, label + "the foreign backup is untouched");
+                }
+            }
+            finally
+            {
+                File.SetAttributes(res, FileAttributes.Normal);
+                File.SetAttributes(foreignBackup, FileAttributes.Normal);
+            }
+        }
+        finally
+        {
+            ClearDir(root);
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void SeedExport(string root, bool withResources)
+    {
+        ProjectExportBook book = new ProjectExportBook(root, true);
+        RecordPump(book, "dcl v1", withResources ? "res v1" : null, null, null);
+        RecordOther(book, "other v1");
+        ProjectExportResult report = book.Finish("Projekt1");
+        if (!report.Success) throw new InvalidOperationException("seed export failed: " + string.Join("; ", report.Errors));
+    }
+
+    private static void RecordPump(ProjectExportBook book, string declaration, string resources, Action<string, string> replace, Action<string> delete)
+    {
+        book.Try("SIMATIC SD block FB_Pump", () => book.RecordSd(PumpBase, "FB_Pump", declaration, resources, null, replace, delete), null);
+    }
+
+    private static void RecordOther(ProjectExportBook book, string declaration)
+    {
+        book.Try("SIMATIC SD block FB_Other", () => book.RecordSd(OtherBase, "FB_Other", declaration, null, null, null, null), null);
+    }
+
+    private static string PumpFile(string root, string extension)
+    {
+        return Path.Combine(root, PumpBase.Replace('/', Path.DirectorySeparatorChar) + extension);
+    }
+
+    private static List<string> ManifestFiles(string root)
+    {
+        using (JsonDocument doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ProjectExportBook.ManifestFileName))))
+        {
+            return doc.RootElement.GetProperty("files").EnumerateArray().Select(e => e.GetString()).ToList();
+        }
+    }
+
+    private static void CheckNoOwnTempFiles(string root, string label)
+    {
+        string[] leftovers = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+            .Where(f => Path.GetFileName(f).Contains(".tmp-") || Path.GetFileName(f).Contains(".bak-")).ToArray();
+        Check(leftovers.Length == 0, label + ": no temp or backup files left");
+    }
+
+    private static string NewDir(string prefix)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void ClearDir(string root)
+    {
+        foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+            File.Delete(file);
+        }
+        foreach (string dir in Directory.GetDirectories(root)) Directory.Delete(dir, true);
+    }
+
     private static List<KeyValuePair<string, string>> Docs(string dcl, string dclContent, string res, string resContent)
     {
         return new List<KeyValuePair<string, string>>
@@ -477,7 +691,7 @@ internal static class PlcMetaTests
 
     private static List<bool> WriteSd(List<KeyValuePair<string, string>> documents, Action<string, string> replace)
     {
-        return (List<bool>)Invoke("WriteSdDocumentsAtomically", documents, replace);
+        return (List<bool>)Invoke("WriteSdDocumentsAtomically", documents, null, replace, null);
     }
 
     private static void RealReplace(string temp, string target)

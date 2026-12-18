@@ -12,8 +12,25 @@ namespace TiaOpennessMcp.Tia
         // "OB", "FB", "FC", "DB" or "UDT".
         public string Kind { get; set; } = "";
         public string Name { get; set; } = "";
-        // True when an S7_Safety pragma outside comments says "TRUE" (fail-safe block).
+        // True when an S7_Safety attribute (key position in an attribute block, outside comments) says "TRUE" (fail-safe object).
         public bool IsSafety { get; set; }
+    }
+
+    /// <summary>
+    /// Reads of the object a SIMATIC SD import created or replaced (TIA Portal in production, a test double offline).
+    /// Required reads throw or return null on failure; optional reads return null.
+    /// </summary>
+    public sealed class SdPostCheckAccess
+    {
+        public Func<object?> FindImported { get; set; } = () => null;
+        public Func<object, bool?> ReadConsistent { get; set; } = o => null;
+        public Func<object, int?> ReadNumber { get; set; } = o => null;
+        public Func<object, string?> ReadLanguage { get; set; } = o => null;
+        public Func<object, bool> IsOb { get; set; } = o => false;
+        public Func<object, string?> ReadObType { get; set; } = o => null;
+        public Func<object, string> KindOf { get; set; } = o => "";
+        // The other blocks of the given kind in the PLC: name and number (null when the number cannot be read).
+        public Func<object, string, IEnumerable<KeyValuePair<string, int?>>> OtherBlocksOfKind { get; set; } = (o, kind) => new KeyValuePair<string, int?>[0];
     }
 
     /// <summary>
@@ -128,19 +145,58 @@ namespace TiaOpennessMcp.Tia
             return new string(output);
         }
 
-        // True when any S7_Safety pragma outside comments says TRUE. Any S7_Safety outside comments whose value is not
-        // a double-quoted TRUE or FALSE makes the document unclassifiable (ArgumentException), so it is never imported.
+        // True when any S7_Safety attribute says TRUE. Only a key position counts: inside an attribute block { ... },
+        // right after its "{" or after a ";", and outside comments, '...' literals and "..." names or values (so a block
+        // named "S7_Safety" or a comment value mentioning it is plain text). A key without a double-quoted TRUE or FALSE
+        // value, an S7_Safety elsewhere inside an attribute block, and unbalanced braces make the document
+        // unclassifiable (ArgumentException), so it is never imported.
         private static bool DetectSafety(string maskedText)
         {
-            bool safety = false;
-            foreach (Match keyword in SafetyKeywordRegex.Matches(maskedText))
+            string keys = MaskQuotedNames(maskedText);
+            var depth = new int[keys.Length + 1];
+            int level = 0;
+            for (int i = 0; i < keys.Length; i++)
             {
+                depth[i] = level;
+                if (keys[i] == '{') level++;
+                else if (keys[i] == '}')
+                {
+                    if (level == 0) throw Unclassifiable("a '}' at line " + LineOf(keys, i) + " closes no attribute block");
+                    level--;
+                }
+            }
+            if (level != 0) throw Unclassifiable("an attribute block '{' is not closed");
+
+            bool safety = false, standard = false;
+            foreach (Match keyword in SafetyKeywordRegex.Matches(keys))
+            {
+                if (depth[keyword.Index] == 0) continue; // an identifier in the code or the interface, not an attribute
+                int before = keyword.Index - 1;
+                while (before >= 0 && char.IsWhiteSpace(keys[before])) before--;
+                if (before < 0 || (keys[before] != '{' && keys[before] != ';'))
+                    throw Unclassifiable("S7_Safety at line " + LineOf(keys, keyword.Index) + " is inside an attribute block but not an attribute name");
                 Match assignment = SafetyAssignmentRegex.Match(maskedText, keyword.Index);
                 if (!assignment.Success)
                     throw Unclassifiable("the S7_Safety pragma at line " + LineOf(maskedText, keyword.Index) + " has no double-quoted TRUE or FALSE value");
                 if (string.Equals(assignment.Groups["value"].Value, "TRUE", StringComparison.OrdinalIgnoreCase)) safety = true;
+                else standard = true;
             }
+            if (safety && standard) throw Unclassifiable("S7_Safety is set to both TRUE and FALSE");
             return safety;
+        }
+
+        // Replaces the text between double quotes by spaces (the quotes stay), keeping offsets. Expects comments and
+        // '...' literals already masked, so every remaining '"' opens or closes a quoted name or value.
+        private static string MaskQuotedNames(string maskedText)
+        {
+            var output = maskedText.ToCharArray();
+            bool inside = false;
+            for (int i = 0; i < output.Length; i++)
+            {
+                if (output[i] == '"') inside = !inside;
+                else if (inside && output[i] != '\r' && output[i] != '\n') output[i] = ' ';
+            }
+            return new string(output);
         }
 
         private static ArgumentException Unclassifiable(string reason) =>
@@ -209,13 +265,89 @@ namespace TiaOpennessMcp.Tia
 
         /// <summary>
         /// Null when a writing SIMATIC SD import may start, else the reason it is refused: the import is only atomic when
-        /// it runs inside a TIA Portal project transaction, so without one nothing is written. A dry run only reads.
+        /// it runs inside a TIA Portal project transaction that belongs to the attached project, so without one nothing is
+        /// written. A dry run only reads.
         /// </summary>
-        public static string? CheckWriteTransaction(bool dryRun, bool inProjectTransaction) =>
-            dryRun || inProjectTransaction
-                ? null
-                : "tia_import_sd_block writes only inside a TIA Portal project transaction, so that a failed import or a failed check after it leaves the project unchanged. " +
-                  "No transaction is active: attach to TIA Portal with tia_connect and keep \"useTransactions\": true in the \"tia\" section of config.json (dry_run works without). Nothing was imported.";
+        public static string? CheckWriteTransaction(bool dryRun, bool inProjectTransaction, bool transactionForThisProject = true)
+        {
+            if (dryRun) return null;
+            if (!inProjectTransaction)
+                return "tia_import_sd_block writes only inside a TIA Portal project transaction, so that a failed import or a failed check after it leaves the project unchanged. " +
+                       "No transaction is active: attach to TIA Portal with tia_connect and keep \"useTransactions\": true in the \"tia\" section of config.json (dry_run works without). Nothing was imported.";
+            if (!transactionForThisProject)
+                return "The open TIA Portal project transaction does not belong to the attached project, so tia_import_sd_block refuses to write. Nothing was imported.";
+            return null;
+        }
+
+        /// <summary>
+        /// Runs the mandatory checks after a writing SIMATIC SD import and fills the result. The imported object must be
+        /// found, its IsConsistent state must be read and, for blocks, its number. A failed or empty read throws
+        /// InvalidOperationException naming the object and the check, so the surrounding transaction rolls back. The OB
+        /// type and the number collision check are optional: when they cannot be read the result says so in Warnings
+        /// instead of reporting them as fine.
+        /// </summary>
+        public static void ApplySdPostChecks(SdImportResult result, bool isType, string plcName, SdPostCheckAccess access)
+        {
+            string name = result.Name;
+            object imported = access.FindImported()
+                ?? throw new InvalidOperationException($"Post-import check failed: '{name}' was not found after the SIMATIC SD import. The import is rolled back.");
+            bool consistent = RequiredPostCheck(() => access.ReadConsistent(imported), name, "the consistency state (IsConsistent)");
+            result.IsConsistent = consistent;
+            if (!isType)
+            {
+                int number = RequiredPostCheck(() => access.ReadNumber(imported), name, "the block number");
+                result.Number = number;
+                result.ProgrammingLanguage = access.ReadLanguage(imported);
+                if (access.IsOb(imported))
+                {
+                    result.ObType = access.ReadObType(imported);
+                    if (result.ObType == null) result.Warnings.Add($"The OB type of '{name}' could not be read after the import; check it in TIA Portal.");
+                }
+                if (result.PreviousNumber != null && result.PreviousNumber != number)
+                    result.Warnings.Add($"Block number changed from {result.PreviousNumber} to {number}.");
+
+                string kind = access.KindOf(imported);
+                var sameNumber = new List<string>();
+                var unreadable = new List<string>();
+                try
+                {
+                    foreach (KeyValuePair<string, int?> other in access.OtherBlocksOfKind(imported, kind))
+                    {
+                        if (other.Value == null) unreadable.Add(other.Key);
+                        else if (other.Value == number) sameNumber.Add(other.Key);
+                    }
+                }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    result.Warnings.Add($"The {kind} number collision check could not be run ({ex.Message}); it is not known whether number {number} is used twice.");
+                }
+                if (sameNumber.Count > 0)
+                    result.Warnings.Add($"{kind} number {number} is also used by {string.Join(", ", sameNumber)}; change the number (or the S7_BlockNumber pragma) before compiling.");
+                if (unreadable.Count > 0)
+                    result.Warnings.Add($"The {kind} number collision check is incomplete: the number of {string.Join(", ", unreadable.Take(10))} could not be read.");
+                if (result.PreviousObType != null && result.ObType != null && !string.Equals(result.PreviousObType, result.ObType, StringComparison.Ordinal))
+                    result.Warnings.Add($"OB type changed from {result.PreviousObType} to {result.ObType}; SIMATIC SD does not keep the OB type.");
+            }
+            if (!consistent)
+                result.Warnings.Add(isType
+                    ? $"'{name}' is inconsistent after the import; run tia_compile with type_name '{name}'."
+                    : $"'{name}' is inconsistent after the import; run tia_compile for PLC '{plcName}'.");
+            result.Imported = true;
+        }
+
+        private static T RequiredPostCheck<T>(Func<T?> read, string name, string what) where T : struct
+        {
+            T? value;
+            try
+            {
+                value = read();
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                throw new InvalidOperationException($"Post-import check failed for '{name}': {what} could not be read ({ex.Message}). The import is rolled back.", ex);
+            }
+            return value ?? throw new InvalidOperationException($"Post-import check failed for '{name}': {what} returned no value. The import is rolled back.");
+        }
 
         /// <summary>Returns "fail", "skip" or "activate" for the inactive_cultures parameter.</summary>
         public static string NormalizeInactiveCultures(string? value)

@@ -70,6 +70,17 @@ namespace TiaOpennessMcp.Tools
             "tia_create_watch_table", "tia_set_watch_table_rows"
         };
 
+        // Transactional tools that only read when the call asks for a preview: the preview runs serialized with the other
+        // project changes (and project switches) but without a write transaction or exclusive access. The handler uses the
+        // same decision, so dispatcher and handler never disagree; an invalid value fails here, before any transaction.
+        internal static readonly Dictionary<string, Func<JsonElement?, bool>> PreviewDecisions = new Dictionary<string, Func<JsonElement?, bool>>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "tia_import_sd_block", IsSdImportDryRun }
+        };
+
+        // tia_import_sd_block dry_run: missing means false, otherwise only a JSON boolean is accepted.
+        internal static bool IsSdImportDryRun(JsonElement? args) => GetStrictBoolProp(args, "dry_run", false);
+
         private readonly bool _wrapProjectMutations;
 
         // A failed start changed nothing and says so itself; an unconfirmed rollback must not be reported as one.
@@ -94,6 +105,9 @@ namespace TiaOpennessMcp.Tools
             }
 
             if (SelfTransactionalTools.Contains(toolName) || SerializedTools.Contains(toolName))
+                return TiaManager.Instance.RunSerializedProjectMutation(() => handler(args));
+
+            if (PreviewDecisions.TryGetValue(toolName, out var isPreview) && isPreview(args))
                 return TiaManager.Instance.RunSerializedProjectMutation(() => handler(args));
 
             if (!TransactionalTools.Contains(toolName))
@@ -122,6 +136,14 @@ namespace TiaOpennessMcp.Tools
                         Type = "text",
                         Text = "Transaction rolled back: this call reported an error, so TIA Portal discarded all of its changes. " +
                                "The project is as it was before the call, even where the result above lists changes."
+                    });
+                    break;
+                case ProjectTransactionOutcome.RolledBackAfterNestedError:
+                    result.IsError = true;
+                    result.Content.Add(new ToolContent
+                    {
+                        Type = "text",
+                        Text = "Transaction rolled back: a nested step of this call failed, so TIA Portal discarded all changes of this call, even where the result above reports them as done."
                     });
                     break;
                 case ProjectTransactionOutcome.RolledBackAfterApiError:
