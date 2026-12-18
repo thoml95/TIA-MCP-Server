@@ -106,6 +106,29 @@ internal static class PlcBlockToolTests
         FieldInfo transactional = typeof(ToolRegistry).GetField("TransactionalTools", BindingFlags.NonPublic | BindingFlags.Static);
         Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_import_sd_block"), "tia_import_sd_block runs in a project transaction");
         Throws<ArgumentException>(() => PlcImportSource.Resolve(null, @"C:\a.xml", "s7dcl_content", new[] { ".s7dcl" }, false), "file_path must be .s7dcl", ".s7dcl");
+        TestLibrarySd(transactional);
+    }
+
+    private static void TestLibrarySd(FieldInfo transactional)
+    {
+        Check(SimaticSdLogic.PickSdFormat(new[] { "SimaticML", "SimaticSD" }, null, "T") == "SimaticSD", "SIMATIC SD format is picked from the offered formats");
+        Check(SimaticSdLogic.PickSdFormat(new[] { "SimaticML", "SIMATIC SD (s7dcl)" }, null, "T") == "SIMATIC SD (s7dcl)", "SIMATIC SD with a space is recognized");
+        Check(SimaticSdLogic.PickSdFormat(new[] { "SimaticML", "SimaticSD" }, "simaticml", "T") == "SimaticML", "export_format picks an offered format, case-insensitive");
+        Check(SimaticSdLogic.PickSdFormat(new string[0], "SimaticSD", "T") == "SimaticSD", "export_format is passed through when TIA Portal lists no formats");
+        Throws<ArgumentException>(() => SimaticSdLogic.PickSdFormat(new[] { "SimaticML" }, "Pdf", "T"), "export_format that is not offered is rejected", "not offered");
+        Throws<InvalidOperationException>(() => SimaticSdLogic.PickSdFormat(new[] { "SimaticML" }, null, "T"), "no SD format offered is reported", "no SIMATIC SD format");
+        Throws<InvalidOperationException>(() => SimaticSdLogic.PickSdFormat(new string[0], null, "T"), "no format offered is reported", "no export format");
+
+        var tools = new ToolRegistry().GetTools();
+        ToolDefinition export = tools.SingleOrDefault(candidate => candidate.Name == "tia_export_library_type_sd");
+        ToolDefinition create = tools.SingleOrDefault(candidate => candidate.Name == "tia_create_library_type_from_sd");
+        Check(export != null && create != null, "library SD tools are registered");
+        Check(export.InputSchema.Required == null || export.InputSchema.Required.Count == 0, "tia_export_library_type_sd has no required parameter");
+        Check(create.InputSchema.Required != null && string.Join(",", create.InputSchema.Required) == "mode", "tia_create_library_type_from_sd requires mode");
+        Check(string.Join(",", create.InputSchema.Properties["mode"].Enum) == "type,version", "mode enum");
+        Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_create_library_type_from_sd"), "tia_create_library_type_from_sd runs in a project transaction");
+        FieldInfo serialized = typeof(ToolRegistry).GetField("SerializedTools", BindingFlags.NonPublic | BindingFlags.Static);
+        Check(((HashSet<string>)serialized.GetValue(null)).Contains("tia_export_library_type_sd"), "tia_export_library_type_sd is serialized");
     }
 
     private static void TestRegistrations()

@@ -19,7 +19,7 @@ namespace TiaOpennessMcp.Tools
             "tia_create_subnet", "tia_connect_to_subnet", "tia_create_io_system", "tia_connect_to_io_system",
             "tia_set_network_node", "tia_import_aml",
             // PLC software
-            "tia_import_block", "tia_import_sd_block", "tia_delete_block", "tia_import_plc_type", "tia_delete_plc_type",
+            "tia_import_block", "tia_import_sd_block", "tia_create_library_type_from_sd", "tia_delete_block", "tia_import_plc_type", "tia_delete_plc_type",
             "tia_rename_plc_type", "tia_rename_block", "tia_set_block_attribute",
             "tia_create_technology_object", "tia_set_technology_object_parameters",
             "tia_create_plc_tag_table", "tia_create_tagtable_group", "tia_create_block_group",
@@ -56,7 +56,7 @@ namespace TiaOpennessMcp.Tools
         internal static readonly HashSet<string> SerializedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "plc_download", "plc_upload", "plc_compare_online",
-            "tia_list_library_content", "tia_library_update_check",
+            "tia_list_library_content", "tia_library_update_check", "tia_export_library_type_sd",
             // Write files, import or run checks; not verified as allowed inside a transaction.
             "tia_get_watch_table", "vci_create_workspace", "vci_export_object", "vci_synchronize", "vci_delete_workspace",
             "tia_styleguide_load_rule_sets", "tia_styleguide_run"
