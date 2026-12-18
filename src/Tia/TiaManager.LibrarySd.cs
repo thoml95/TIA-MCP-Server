@@ -316,7 +316,7 @@ namespace TiaOpennessMcp.Tia
         // TIA Portal V21 refuses to delete the test instance of an in-work library type version and shows a modal
         // dialog ("Löschen oder Ersetzen nicht möglich", 0026:000074) that blocks the Openness call until someone closes
         // it, so such deletes are refused before calling Delete.
-        internal static string? InWorkTestInstanceError(IEngineeringObject obj, string name)
+        internal static string? InWorkTestInstanceError(IEngineeringServiceProvider obj, string name)
         {
             LibraryTypeVersion? version;
             try { version = obj.GetService<LibraryTypeInstanceInfo>()?.LibraryTypeVersion; }
