@@ -424,15 +424,30 @@ namespace TiaOpennessMcp.Tia
             return name;
         }
 
-        /// <summary>The .s7dcl and .s7res paths TIA Portal reads for directory and file_name.</summary>
+        /// <summary>The .s7dcl and .s7res paths TIA Portal reads for directory and file_name (from LibrarySdSource).</summary>
         public static string[] LibraryDocumentPaths(string directory, string? fileName)
         {
-            string baseName = LibraryDocumentBaseName(fileName);
-            return new[]
-            {
-                Path.Combine(directory, baseName + TiaManager.SdDeclarationExtension),
-                Path.Combine(directory, baseName + TiaManager.SdResourceExtension)
-            };
+            LibrarySdSource source = LibrarySdSource.FromFile(directory, fileName);
+            return new[] { source.DeclarationPath, source.ResourcePath };
+        }
+
+        private static readonly string[] LibraryImportFailureMarkers =
+        {
+            "import failed", "could not be generated", "syntax error", "import fehlgeschlagen", "konnte nicht erzeugt", "syntaxfehler"
+        };
+
+        /// <summary>
+        /// The first CreateFromDocuments message that says the import did not work, or null. TIA Portal V21 can return
+        /// Warning (not an error) with "Syntax Error", "Import failed ..." and "The instance could not be generated."
+        /// while still creating a broken version, so these messages fail the call.
+        /// </summary>
+        public static string? LibraryImportFailure(IEnumerable<string> messages)
+        {
+            foreach (string message in messages)
+                foreach (string marker in LibraryImportFailureMarkers)
+                    if (message.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return message;
+            return null;
         }
 
         /// <summary>

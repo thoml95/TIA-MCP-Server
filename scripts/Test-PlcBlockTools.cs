@@ -117,6 +117,7 @@ internal static class PlcBlockToolTests
         Throws<ArgumentException>(() => PlcImportSource.Resolve(null, @"C:\a.xml", "s7dcl_content", new[] { ".s7dcl" }, false), "file_path must be .s7dcl", ".s7dcl");
         TestLibrarySd(transactional);
         TestLibrarySdReviewFixes();
+        TestLibrarySdAdapters();
     }
 
     private static void TestLibrarySd(FieldInfo transactional)
@@ -1128,5 +1129,365 @@ internal static class PlcBlockToolTests
         Check(partial.Warnings.Any(w => w.Contains("incomplete") && w.Contains("FB_X")), "T17: an unreadable number makes the collision check visibly incomplete");
         SdImportResult skipped = ImportWithChecks(new StatefulScope(new Dictionary<string, string>(), new List<string>()), "FB_E", false, "collision-throws", out outcome);
         Check(skipped.Imported && skipped.Warnings.Any(w => w.Contains("could not be run")), "T17: a failed collision check is visible, not reported as no collision");
+    }
+    // ---- PR 6 review round 2: the manager flow with recording adapters ---------------------------------------------
+
+    private sealed class FakePlc
+    {
+        public string Name;
+        public readonly object TypeGroup = new object();
+        public readonly object BlockGroup = new object();
+        public bool HasGroup = true;
+        public FakePlc(string name) { Name = name; }
+    }
+
+    private sealed class FakeCreateAccess : ILibrarySdCreateAccess
+    {
+        public readonly List<KeyValuePair<string, object>> Plcs = new List<KeyValuePair<string, object>>();
+        public readonly List<KeyValuePair<object, string>> TypeVersions = new List<KeyValuePair<object, string>>();
+        public readonly List<string> TransferMessages = new List<string>();
+        public readonly object TypeObject = new object();
+        public readonly object CreatedVersion = new object();
+        public string TypeName = "PumpNew";
+        public string CreatedNumber = "0.0.1";
+        public bool CreatedInWork = true;
+        public bool TransferSuccess = true;
+        public bool InstanceOk = true;
+        public int GroupResolutions, TypeImports, VersionImports, Releases;
+        public object ReceivedPlc, ReceivedGroup;
+        public LibrarySdSource ReceivedSource;
+        public string ReceivedDeclaration;
+
+        public string LibraryName { get { return "project library"; } }
+        public IReadOnlyList<KeyValuePair<string, object>> ListPlcs() { return Plcs; }
+        public object ResolveTypeGroup(object plc, string groupPath) { return Group(plc, true); }
+        public object ResolveBlockGroup(object plc, string groupPath) { return Group(plc, false); }
+        private object Group(object plc, bool isType)
+        {
+            GroupResolutions++;
+            ReceivedPlc = plc;
+            FakePlc fake = (FakePlc)plc;
+            if (!fake.HasGroup) throw new ArgumentException("Group 'Test' was not found in PLC '" + fake.Name + "'.");
+            return isType ? fake.TypeGroup : fake.BlockGroup;
+        }
+        public bool PlcHasObject(object plc, string name, bool isType) { return false; }
+        public object ResolveType(string typeId, string typeName) { return TypeObject; }
+        public string TypeNameOf(object type) { return TypeName; }
+        public IReadOnlyList<KeyValuePair<object, string>> VersionsOf(object type) { return TypeVersions; }
+        public LibrarySdTransfer CreateType(LibrarySdSource source, object group, string folderPath, string cultures) { TypeImports++; return Record(source, group); }
+        public LibrarySdTransfer CreateVersion(LibrarySdSource source, object group, object type, bool overrideInWork, string cultures) { VersionImports++; return Record(source, group); }
+        private LibrarySdTransfer Record(LibrarySdSource source, object group)
+        {
+            ReceivedSource = source;
+            ReceivedGroup = group;
+            // What TIA Portal reads: directory and base name, nothing else.
+            ReceivedDeclaration = SimaticSdLogic.ParseDeclaration(File.ReadAllText(Path.Combine(source.DirectoryPath, source.BaseName + ".s7dcl"))).Name;
+            var transfer = new LibrarySdTransfer { Version = CreatedVersion, State = TransferSuccess ? "Success" : "Warning", Success = TransferSuccess };
+            transfer.Messages.AddRange(TransferMessages);
+            return transfer;
+        }
+        public LibrarySdVersionInfo Describe(object version)
+        {
+            return new LibrarySdVersionInfo { Type = TypeObject, TypeName = TypeName, TypeId = "id", Number = CreatedNumber, InWork = CreatedInWork };
+        }
+        public bool IsTestInstanceOf(object plc, string name, bool isType, object version) { return InstanceOk; }
+        public void Release(object version, Version number, string author, string comment)
+        {
+            Releases++;
+            CreatedInWork = false;
+            if (number != null) CreatedNumber = number.ToString();
+        }
+        public int Imports { get { return TypeImports + VersionImports; } }
+    }
+
+    private static FakeCreateAccess Api(params FakePlc[] plcs)
+    {
+        var api = new FakeCreateAccess();
+        foreach (FakePlc plc in plcs) api.Plcs.Add(new KeyValuePair<string, object>(plc.Name, plc));
+        return api;
+    }
+
+    private static LibrarySdCreateResult CreateFlow(FakeCreateAccess api, LibrarySdSource source, string mode, string plcName, Version releaseNumber, bool release)
+    {
+        var request = new LibrarySdCreateRequest { Mode = mode, PlcName = plcName, TypeName = "PumpNew", GroupPath = "Test", Release = release };
+        return LibrarySdFlow.Create(request, mode, "fail", releaseNumber, source, api);
+    }
+
+    private static void TestLibrarySdAdapters()
+    {
+        // 1. The same file selection for the scan and for TIA Portal.
+        string dir = Path.Combine(_temporary, "libsd-source-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "Pump.s7dcl"), "FUNCTION_BLOCK \"PumpOld\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        File.WriteAllText(Path.Combine(dir, "Pump.s7res"), "old resources\n");
+        File.WriteAllText(Path.Combine(dir, "Pump.v2.s7dcl"), "FUNCTION_BLOCK \"PumpNew\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        File.WriteAllText(Path.Combine(dir, "Pump.v2.s7res"), "new resources\n");
+        foreach (string raw in new[] { "Pump.v2", "Pump.v2.s7dcl", "Pump.v2.S7DCL" })
+        {
+            foreach (string mode in new[] { "type", "version" })
+            {
+                FakeCreateAccess api = Api(new FakePlc("PLC_1"));
+                LibrarySdCreateResult result = CreateFlow(api, LibrarySdSource.FromFile(dir, raw), mode, null, null, false);
+                string label = "1: " + raw + " (" + mode + "): ";
+                Check(api.ReceivedDeclaration == "PumpNew" && api.ReceivedSource.BaseName == "Pump.v2" && api.ReceivedSource.DirectoryPath == Path.GetFullPath(dir), label + "TIA Portal gets Pump.v2 and reads PumpNew");
+                Check(api.ReceivedSource.ResourcePath.EndsWith("Pump.v2.s7res") && File.ReadAllText(api.ReceivedSource.ResourcePath) == "new resources\n", label + "the matching resources");
+                Check(mode == "type" ? api.TypeImports == 1 && api.VersionImports == 0 : api.TypeImports == 0 && api.VersionImports == 1, label + "exactly one import of the right kind");
+                Check(result.Created && result.InstanceName == "PumpNew", label + "created from PumpNew");
+            }
+        }
+        File.Delete(Path.Combine(dir, "Pump.v2.s7res"));
+        FakeCreateAccess noRes = Api(new FakePlc("PLC_1"));
+        CreateFlow(noRes, LibrarySdSource.FromFile(dir, "Pump.v2"), "type", null, null, false);
+        Check(noRes.Imports == 1 && noRes.ReceivedSource.BaseName == "Pump.v2" && noRes.ReceivedSource.ResourcePath.EndsWith("Pump.v2.s7res"), "1: a missing Pump.v2.s7res is allowed and never replaced by Pump.s7res");
+        File.Delete(Path.Combine(dir, "Pump.v2.s7dcl"));
+        FakeCreateAccess noDcl = Api(new FakePlc("PLC_1"));
+        Throws<FileNotFoundException>(() => CreateFlow(noDcl, LibrarySdSource.FromFile(dir, "Pump.v2"), "type", null, null, false), "1: a missing Pump.v2.s7dcl is an error", "Pump.v2.s7dcl");
+        Check(noDcl.Imports == 0 && noDcl.GroupResolutions == 0, "1: no import when the declaration is missing");
+        File.WriteAllText(Path.Combine(dir, "A.s7dcl.s7dcl"), "FUNCTION_BLOCK \"ADouble\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        File.WriteAllText(Path.Combine(dir, "A.s7dcl"), "FUNCTION_BLOCK \"ASingle\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        FakeCreateAccess doubled = Api(new FakePlc("PLC_1"));
+        doubled.TypeName = "ADouble";
+        CreateFlow(doubled, LibrarySdSource.FromFile(dir, "A.s7dcl.s7dcl"), "type", null, null, false);
+        Check(doubled.ReceivedDeclaration == "ADouble" && doubled.ReceivedSource.BaseName == "A.s7dcl", "1: A.s7dcl.s7dcl reads that file and passes A.s7dcl to TIA Portal");
+        foreach (string bad in new[] { "../Pump", @"C:\Temp\Pump" })
+            Throws<ArgumentException>(() => LibrarySdSource.FromFile(dir, bad), "1: " + bad + " is refused before TIA Portal is touched", "file_name");
+
+        // 2. PLC selection down to the write target (object references).
+        string fb = Path.Combine(dir, "fb");
+        Directory.CreateDirectory(fb);
+        File.WriteAllText(Path.Combine(fb, "Pump.v2.s7dcl"), "FUNCTION_BLOCK \"PumpNew\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        string udt = Path.Combine(dir, "udt");
+        Directory.CreateDirectory(udt);
+        File.WriteAllText(Path.Combine(udt, "Pump.v2.s7dcl"), "TYPE \"PumpNew\" :\nSTRUCT\n  a : Int;\nEND_STRUCT;\nEND_TYPE\n");
+        foreach (string folder in new[] { fb, udt })
+        {
+            bool isType = folder == udt;
+            foreach (bool reversed in new[] { false, true })
+            {
+                var a = new FakePlc("PLC_A");
+                var b = new FakePlc("plc_b");
+                FakePlc[] order = reversed ? new[] { b, a } : new[] { a, b };
+                string label = "2: " + (isType ? "UDT" : "FB") + (reversed ? " [B, A]" : " [A, B]") + ": ";
+                foreach (string missing in new string[] { null, "", "  " })
+                {
+                    FakeCreateAccess none = Api(order);
+                    Throws<ArgumentException>(() => CreateFlow(none, LibrarySdSource.FromFile(folder, "Pump.v2"), "type", missing, null, false), label + "two PLCs need plc_name", "plc_name");
+                    Check(none.GroupResolutions == 0 && none.Imports == 0, label + "no group and no import without plc_name");
+                }
+                foreach (string mode in new[] { "type", "version" })
+                {
+                    FakeCreateAccess api = Api(order);
+                    CreateFlow(api, LibrarySdSource.FromFile(folder, "Pump.v2"), mode, "PLC_B", null, false);
+                    Check(ReferenceEquals(api.ReceivedPlc, b) && ReferenceEquals(api.ReceivedGroup, isType ? b.TypeGroup : b.BlockGroup), label + mode + ": PLC B and its own group reach the import");
+                    Check(api.GroupResolutions == 1 && (mode == "type" ? api.TypeImports == 1 && api.VersionImports == 0 : api.VersionImports == 1 && api.TypeImports == 0), label + mode + ": one group resolution, one import of the right kind");
+                }
+                b.HasGroup = false;
+                FakeCreateAccess wrong = Api(order);
+                Throws<ArgumentException>(() => CreateFlow(wrong, LibrarySdSource.FromFile(folder, "Pump.v2"), "type", "plc_b", null, false), label + "a group missing on B is an error", "plc_b");
+                Check(ReferenceEquals(wrong.ReceivedPlc, b) && wrong.Imports == 0, label + "no fallback to PLC A");
+            }
+            var single = new FakePlc("PLC_A");
+            FakeCreateAccess one = Api(single);
+            CreateFlow(one, LibrarySdSource.FromFile(folder, "Pump.v2"), "type", null, null, false);
+            Check(ReferenceEquals(one.ReceivedPlc, single) && one.GroupResolutions == 1, "2: a single PLC is used without plc_name");
+            FakeCreateAccess empty = Api();
+            Throws<InvalidOperationException>(() => CreateFlow(empty, LibrarySdSource.FromFile(folder, "Pump.v2"), "type", null, null, false), "2: no PLC", "No PLC");
+            FakeCreateAccess unknown = Api(new FakePlc("PLC_A"), new FakePlc("PLC_B"));
+            Throws<InvalidOperationException>(() => CreateFlow(unknown, LibrarySdSource.FromFile(folder, "Pump.v2"), "type", "PLC_C", null, false), "2: unknown PLC", "not found");
+            FakeCreateAccess twice = Api(new FakePlc("PLC_A"), new FakePlc("plc_a"));
+            Throws<ArgumentException>(() => CreateFlow(twice, LibrarySdSource.FromFile(folder, "Pump.v2"), "type", "PLC_A", null, false), "2: duplicate PLC names", "ambiguous");
+            Check(empty.GroupResolutions + unknown.GroupResolutions + twice.GroupResolutions == 0 && empty.Imports + unknown.Imports + twice.Imports == 0, "2: no group resolution and no import after a selection error");
+        }
+
+        // Codex live findings: a failed import reported as Warning, a missing test instance, duplicate release numbers.
+        FakeCreateAccess syntax = Api(new FakePlc("PLC_1"));
+        syntax.TransferSuccess = false;
+        syntax.TransferMessages.AddRange(new[] { "Line number 7: Syntax Error", "Import failed with error 'Program block, file Content has some discrepancies'.", "The instance could not be generated." });
+        Throws<InvalidOperationException>(() => CreateFlow(syntax, LibrarySdSource.FromFile(fb, "Pump.v2"), "version", null, new Version(1, 0, 0), true), "Codex: a Warning with a syntax error is a failure", "reported that the import");
+        Check(syntax.Releases == 0, "Codex: a failed import is never released");
+        FakeCreateAccess noInstance = Api(new FakePlc("PLC_1"));
+        noInstance.InstanceOk = false;
+        Throws<InvalidOperationException>(() => CreateFlow(noInstance, LibrarySdSource.FromFile(fb, "Pump.v2"), "type", null, null, false), "Codex: a missing test instance is a failure", "no test instance");
+        FakeCreateAccess duplicate = Api(new FakePlc("PLC_1"));
+        duplicate.TypeVersions.Add(new KeyValuePair<object, string>(new object(), "1.0.0"));
+        Throws<InvalidOperationException>(() => CreateFlow(duplicate, LibrarySdSource.FromFile(fb, "Pump.v2"), "version", null, new Version(1, 0, 0), true), "Codex: release_version of an existing version is refused", "already has a version 1.0.0");
+        Check(duplicate.VersionImports == 0 && duplicate.Releases == 0, "Codex: refused before the version is created");
+        FakeCreateAccess duplicateDefault = Api(new FakePlc("PLC_1"));
+        duplicateDefault.TypeVersions.Add(new KeyValuePair<object, string>(new object(), "1.0.0"));
+        duplicateDefault.TypeVersions.Add(new KeyValuePair<object, string>(duplicateDefault.CreatedVersion, "1.0.0"));
+        duplicateDefault.CreatedNumber = "1.0.0";
+        Throws<InvalidOperationException>(() => CreateFlow(duplicateDefault, LibrarySdSource.FromFile(fb, "Pump.v2"), "version", null, null, true), "Codex: releasing under a taken number is refused", "already has a version 1.0.0");
+        Check(duplicateDefault.Releases == 0, "Codex: no release under a duplicate number");
+        FakeCreateAccess released = Api(new FakePlc("PLC_1"));
+        released.TypeVersions.Add(new KeyValuePair<object, string>(new object(), "1.0.0"));
+        released.TypeVersions.Add(new KeyValuePair<object, string>(released.CreatedVersion, "1.0.1"));
+        released.CreatedNumber = "1.0.1";
+        LibrarySdCreateResult ok = CreateFlow(released, LibrarySdSource.FromFile(fb, "Pump.v2"), "version", null, new Version(1, 1, 0), true);
+        Check(released.Releases == 1 && ok.Released && ok.Version == "1.1.0" && ok.VersionState == "Committed", "Codex: a free release number is released once");
+        Directory.Delete(dir, true);
+
+        TestLibraryDeleteMatrix();
+
+        // 4. Offline: the failing call inside a simulated outer transaction rolls back.
+        var scope = new FakeScope();
+        ProjectTransactionOutcome outcome;
+        string message = null;
+        RunCore(() => scope, () =>
+        {
+            try
+            {
+                TiaManager.Instance.CreateLibraryTypeFromSd(new LibrarySdCreateRequest { Mode = "version", TypeName = "ZZ_SDLIB_Test", Override = true, S7dclContent = "FUNCTION_BLOCK \"ZZ_SDLIB_Test\"\nBEGIN\nEND_FUNCTION_BLOCK\n", Release = true, ReleaseVersion = "1.x.0" });
+                return "ok";
+            }
+            catch (ArgumentException error)
+            {
+                message = error.Message;
+                return "error";
+            }
+        }, out outcome);
+        Check(message != null && message.Contains("release_version '1.x.0'"), "4: the version error is the reported cause");
+        Check(outcome == ProjectTransactionOutcome.RolledBackOnError && scope.Commits == 0 && scope.Disposals == 1 && !TiaManager.Instance.IsInProjectTransaction, "4: the outer transaction rolls back once and is closed");
+    }
+
+    private sealed class FakeVersion
+    {
+        public string Id;
+        public string Number;
+        public bool InWork;
+        public int Instances;
+        public bool FailInstances;
+        public bool FailDependents;
+        public FakeVersion(string id, string number, bool inWork) { Id = id; Number = number; InWork = inWork; }
+    }
+
+    private sealed class FakeDeleteAccess : ILibraryDeleteAccess
+    {
+        public readonly List<FakeVersion> List = new List<FakeVersion>();
+        public readonly List<string> Calls = new List<string>();
+        public readonly List<string> Queries = new List<string>();
+        public bool FailMutation;
+        public string TypeName { get { return "ZZ_T"; } }
+        public string TypeId { get { return "type-id"; } }
+        public IReadOnlyList<object> Versions() { return List.Cast<object>().ToList(); }
+        public object ResolveVersion(string version)
+        {
+            List<FakeVersion> matches = List.Where(v => v.Number == version).ToList();
+            if (matches.Count == 0) throw new ArgumentException("'ZZ_T' has no version " + version + ".");
+            if (matches.Count > 1) throw new ArgumentException("'ZZ_T' has " + matches.Count + " versions numbered " + version + ".");
+            return matches[0];
+        }
+        public string NumberOf(object version) { return ((FakeVersion)version).Number; }
+        public bool IsInWork(object version) { return ((FakeVersion)version).InWork; }
+        public IReadOnlyList<string> PlcNames() { return new[] { "PLC_1" }; }
+        public int CountInstances(object version, int plcIndex)
+        {
+            FakeVersion v = (FakeVersion)version;
+            Queries.Add("instances/" + v.Id);
+            if (v.FailInstances) throw new InvalidOperationException("FindInstances failed");
+            return v.Instances;
+        }
+        public int Dependents(object version)
+        {
+            FakeVersion v = (FakeVersion)version;
+            Queries.Add("dependents/" + v.Id);
+            if (v.FailDependents) throw new InvalidOperationException("Dependents failed");
+            return 0;
+        }
+        public int MasterCopies(object version) { Queries.Add("mastercopies/" + ((FakeVersion)version).Id); return 0; }
+        public void DeleteType() { Mutate("type.Delete"); }
+        public void DeleteVersion(object version) { Mutate("version.Delete/" + ((FakeVersion)version).Id); }
+        public void DiscardVersion(object version) { Mutate("version.Discard/" + ((FakeVersion)version).Id); }
+        private void Mutate(string call)
+        {
+            Calls.Add(call);
+            if (FailMutation) throw new InvalidOperationException("mutation failed");
+        }
+    }
+
+    private static FakeDeleteAccess Versions(params FakeVersion[] versions)
+    {
+        var api = new FakeDeleteAccess();
+        api.List.AddRange(versions);
+        return api;
+    }
+
+    private static void DeleteOk(Func<FakeDeleteAccess> make, string version, bool deleteTestInstance, string scope, string action, string call, string[] versions, string label)
+    {
+        foreach (bool dryRun in new[] { false, true })
+        {
+            FakeDeleteAccess api = make();
+            LibraryTypeDeleteResult result = LibrarySdFlow.Delete(api, version, dryRun, deleteTestInstance);
+            string text = label + (dryRun ? " (dry run)" : "") + ": ";
+            Check(result.Scope == scope && result.Action == action && result.Versions.SequenceEqual(versions), text + "scope " + scope + ", action " + action + ", versions " + string.Join(",", versions));
+            Check(dryRun ? api.Calls.Count == 0 && !result.Deleted : api.Calls.Count == 1 && api.Calls[0] == call && result.Deleted, text + (dryRun ? "no call" : "exactly " + call));
+        }
+    }
+
+    private static void DeleteBlocked(Func<FakeDeleteAccess> make, string version, bool deleteTestInstance, string fragment, string label)
+    {
+        foreach (bool dryRun in new[] { false, true })
+        {
+            FakeDeleteAccess api = make();
+            Exception error = null;
+            try { LibrarySdFlow.Delete(api, version, dryRun, deleteTestInstance); }
+            catch (Exception caught) { error = caught; }
+            Check(error != null && error.Message.Contains(fragment), label + (dryRun ? " (dry run)" : "") + ": refused with '" + fragment + "' (" + (error == null ? "no error" : error.Message) + ")");
+            Check(api.Calls.Count == 0, label + (dryRun ? " (dry run)" : "") + ": no delete or discard");
+        }
+    }
+
+    // 3. Delete target and method chosen by the manager flow.
+    private static void TestLibraryDeleteMatrix()
+    {
+        DeleteOk(() => Versions(new FakeVersion("V1", "1.0.0", false), new FakeVersion("V2", "1.0.1", false)), null, false, "type", "delete", "type.Delete", new[] { "1.0.0", "1.0.1" }, "3: whole type, two released versions");
+        FakeDeleteAccess both = Versions(new FakeVersion("V1", "1.0.0", false), new FakeVersion("V2", "1.0.1", false));
+        LibrarySdFlow.Delete(both, null, true, false);
+        Check(both.Queries.Contains("instances/V1") && both.Queries.Contains("instances/V2") && both.Queries.Contains("dependents/V2"), "3: whole type checks both versions");
+
+        Func<FakeDeleteAccess> usedFirst = () =>
+        {
+            var v1 = new FakeVersion("V1", "1.0.0", false);
+            v1.Instances = 3;
+            return Versions(v1, new FakeVersion("V2", "1.0.1", false));
+        };
+        DeleteOk(usedFirst, "1.0.1", false, "version", "delete", "version.Delete/V2", new[] { "1.0.1" }, "3: explicit released V2 while V1 is used");
+        FakeDeleteAccess onlyV2 = usedFirst();
+        LibrarySdFlow.Delete(onlyV2, "1.0.1", true, false);
+        Check(!onlyV2.Queries.Any(q => q.EndsWith("/V1")), "3: only V2 is checked");
+
+        DeleteOk(() => Versions(new FakeVersion("V1", "1.0.0", false), new FakeVersion("V2", "1.0.1", true)), "1.0.1", false, "version", "discard", "version.Discard/V2", new[] { "1.0.1" }, "3: explicit in-work V2");
+
+        Func<FakeDeleteAccess> soleInWork = () =>
+        {
+            var v1 = new FakeVersion("V1", "0.0.1", true);
+            v1.Instances = 1;
+            return Versions(v1);
+        };
+        DeleteBlocked(soleInWork, "0.0.1", false, "delete_test_instance", "3: sole in-work V1 with test instance, no consent");
+        DeleteOk(soleInWork, "0.0.1", true, "version", "discard", "version.Discard/V1", new[] { "0.0.1" }, "3: sole in-work V1 with consent");
+        DeleteBlocked(soleInWork, null, true, "1 instance(s)", "3: whole type with an in-work version and an instance");
+        DeleteBlocked(() => Versions(new FakeVersion("V1", "1.0.0", false)), "9.9.9", false, "no version 9.9.9", "3: unknown version number");
+        DeleteBlocked(() => Versions(new FakeVersion("V1", "1.0.0", false), new FakeVersion("V2", "1.0.0", false)), "1.0.0", false, "2 versions numbered 1.0.0", "3: duplicate version number (Codex finding)");
+
+        Func<FakeDeleteAccess> brokenV2 = () =>
+        {
+            var v2 = new FakeVersion("V2", "1.0.1", false);
+            v2.FailDependents = true;
+            return Versions(new FakeVersion("V1", "1.0.0", false), v2);
+        };
+        DeleteBlocked(brokenV2, null, false, "V1.0.1: Dependents could not be checked", "3: whole type, dependency query fails only at V2");
+
+        Func<FakeDeleteAccess> unreadable = () =>
+        {
+            var v1 = new FakeVersion("V1", "0.0.1", true);
+            v1.FailInstances = true;
+            return Versions(v1);
+        };
+        DeleteBlocked(unreadable, "0.0.1", true, "could not be checked", "3: FindInstances fails for the sole in-work version despite consent");
+
+        FakeDeleteAccess throwing = Versions(new FakeVersion("V1", "1.0.0", false));
+        throwing.FailMutation = true;
+        Throws<InvalidOperationException>(() => LibrarySdFlow.Delete(throwing, "1.0.0", false, false), "3: a failing delete reaches the caller", "mutation failed");
+        Check(throwing.Calls.Count == 1, "3: a failing delete is not retried");
     }
 }

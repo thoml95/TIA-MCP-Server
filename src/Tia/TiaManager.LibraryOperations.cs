@@ -298,7 +298,11 @@ namespace TiaOpennessMcp.Tia
             {
                 if (!Version.TryParse(version!.Trim().TrimStart('V', 'v'), out Version? wanted))
                     throw new ArgumentException($"version '{version}' is not a version number such as 1.0.2.");
-                return versions.FirstOrDefault(v => v.VersionNumber == wanted)
+                var matches = versions.Where(v => v.VersionNumber == wanted).ToList();
+                // Two versions with one number (possible in TIA Portal) must not let one of them be picked silently.
+                if (matches.Count > 1)
+                    throw new ArgumentException($"'{type.Name}' has {matches.Count} versions numbered {wanted}, so the number does not identify one version. Resolve the duplicate in TIA Portal first.");
+                return matches.FirstOrDefault()
                     ?? throw new ArgumentException($"'{type.Name}' has no version {wanted}. Versions: {string.Join(", ", versions.Select(v => v.VersionNumber))}.");
             }
             var committed = versions.Where(v => v.State == LibraryTypeVersionState.Committed).ToList();

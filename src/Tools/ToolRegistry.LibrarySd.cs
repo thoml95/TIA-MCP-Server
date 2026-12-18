@@ -24,7 +24,7 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["type_id"] = new ToolProperty { Type = "string", Description = "Library type ID (GUID) from tia_list_library_content. Preferred over type_name." };
                     schema.Properties["type_name"] = new ToolProperty { Type = "string", Description = "Exact library type name; refused when several types have this name." };
                     schema.Properties["version"] = new ToolProperty { Type = "string", Description = "Version number such as 1.0.2 (any state, also in work). Default: the default version, else the highest released version, else the highest version." };
-                    schema.Properties["output_directory"] = new ToolProperty { Type = "string", Description = "Optional fully qualified server-local folder for the files; created if missing. Existing files of the same name are overwritten by TIA Portal." };
+                    schema.Properties["output_directory"] = new ToolProperty { Type = "string", Description = "Optional fully qualified server-local folder for the files; created if missing. TIA Portal exports into a temporary folder first; existing files of the same name in output_directory are then replaced." };
                     schema.Properties["include_version_info"] = new ToolProperty { Type = "boolean", Description = "Also write the library version info file (LibraryExportOptions.WithLibraryVersionInfoFile). Default false.", Default = false };
                     schema.Properties["export_format"] = new ToolProperty { Type = "string", Description = "Optional export format name exactly as TIA Portal offers it (GetSupportedExportFormats). Default: the SIMATIC SD format." };
                 },
