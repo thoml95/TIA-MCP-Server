@@ -143,6 +143,8 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
+        public const string DefaultSdFormat = "SimaticSD";
+
         /// <summary>The requested format if TIA Portal offers it, else the offered format that names SIMATIC SD.</summary>
         public static string PickSdFormat(IReadOnlyList<string> offered, string? requested, string typeName)
         {
@@ -153,14 +155,15 @@ namespace TiaOpennessMcp.Tia
                 if (offered.Count == 0) return requested!.Trim();
                 throw new ArgumentException($"export_format '{requested}' is not offered for '{typeName}'. Offered: {string.Join(", ", offered)}.");
             }
+            // TIA Portal V21 names the format "SimaticSD". A global library opened read-only may list no formats;
+            // the export is then tried with that name.
+            if (offered.Count == 0) return DefaultSdFormat;
             string? sd = offered.FirstOrDefault(f => f.IndexOf("SimaticSD", StringComparison.OrdinalIgnoreCase) >= 0)
                 ?? offered.FirstOrDefault(f => f.IndexOf("SIMATIC SD", StringComparison.OrdinalIgnoreCase) >= 0)
                 ?? offered.FirstOrDefault(f => f.IndexOf("s7dcl", StringComparison.OrdinalIgnoreCase) >= 0)
                 ?? offered.FirstOrDefault(f => f.Replace(" ", "").IndexOf("SD", StringComparison.Ordinal) >= 0);
             if (sd != null) return sd;
-            throw new InvalidOperationException(offered.Count == 0
-                ? $"TIA Portal offers no export format for library type '{typeName}'."
-                : $"TIA Portal offers no SIMATIC SD format for library type '{typeName}'. Offered: {string.Join(", ", offered)}; pass one as export_format.");
+            throw new InvalidOperationException($"TIA Portal offers no SIMATIC SD format for library type '{typeName}'. Offered: {string.Join(", ", offered)}; pass one as export_format.");
         }
     }
 }

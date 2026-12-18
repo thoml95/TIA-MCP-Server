@@ -6,6 +6,7 @@ using System.Text;
 using Siemens.Engineering;
 using Siemens.Engineering.Library;
 using Siemens.Engineering.Library.Types;
+using Siemens.Engineering.SW;
 
 namespace TiaOpennessMcp.Tia
 {
@@ -53,10 +54,14 @@ namespace TiaOpennessMcp.Tia
                         State = export.TransferResultState.ToString(),
                         OutputDirectory = inline ? null : directory
                     };
-                    foreach (TransferResultMessage message in export.Messages)
+                    // TIA Portal reports "The export was successful." on success; keep messages only for warnings.
+                    if (export.TransferResultState != TransferResultState.Success)
                     {
-                        if (!string.IsNullOrWhiteSpace(message.Message)) result.Messages.Add(message.Message.Trim());
-                        if (result.Messages.Count >= 50) break;
+                        foreach (TransferResultMessage message in export.Messages)
+                        {
+                            if (!string.IsNullOrWhiteSpace(message.Message)) result.Messages.Add(message.Message.Trim());
+                            if (result.Messages.Count >= 50) break;
+                        }
                     }
 
                     IEnumerable<FileInfo> files = (export.ExportedDocuments ?? Enumerable.Empty<FileInfo>())
@@ -112,7 +117,11 @@ namespace TiaOpennessMcp.Tia
         private static List<string> SafeSupportedFormats(LibraryType type)
         {
             try { return (type.GetSupportedExportFormats() ?? Enumerable.Empty<string>()).Where(f => !string.IsNullOrWhiteSpace(f)).ToList(); }
-            catch (Exception ex) when (!(ex is OutOfMemoryException)) { return new List<string>(); }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                Console.Error.WriteLine($"[TiaManager] GetSupportedExportFormats for '{type.Name}' failed: {ex.Message}");
+                return new List<string>();
+            }
         }
 
         public LibrarySdCreateResult CreateLibraryTypeFromSd(LibrarySdCreateRequest r)
@@ -220,6 +229,59 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
+        public LibraryTypeDeleteResult DeleteLibraryType(string? typeId, string? typeName, string? version, bool dryRun)
+        {
+            using (LibraryHandle handle = OpenLibrary("project"))
+            {
+                LibraryType type = ResolveLibraryType(handle.Library, typeId, typeName);
+                var versions = string.IsNullOrWhiteSpace(version)
+                    ? type.Versions.Cast<LibraryTypeVersion>().ToList()
+                    : new List<LibraryTypeVersion> { ResolveTypeVersion(type, version) };
+
+                var plcs = new List<PlcSoftware>();
+                WalkAllPlcs((dev, item, plc) => plcs.Add(plc));
+                var blockers = new List<string>();
+                foreach (LibraryTypeVersion v in versions)
+                {
+                    foreach (PlcSoftware plc in plcs)
+                    {
+                        int count = 0;
+                        try { count = v.FindInstances(plc)?.Count ?? 0; }
+                        catch (Exception ex) when (!(ex is OutOfMemoryException)) { blockers.Add($"V{v.VersionNumber}: instances in '{plc.Name}' could not be checked ({ex.Message})"); }
+                        if (count > 0) blockers.Add($"V{v.VersionNumber} has {count} instance(s) in PLC '{plc.Name}'");
+                    }
+                    int dependents = SafeCount(() => v.Dependents.Count);
+                    if (dependents > 0) blockers.Add($"V{v.VersionNumber} is used by {dependents} other type version(s)");
+                    int masterCopies = SafeCount(() => v.MasterCopiesContainingInstances.Count);
+                    if (masterCopies > 0) blockers.Add($"V{v.VersionNumber} has instances in {masterCopies} master cop(ies)");
+                }
+
+                var result = new LibraryTypeDeleteResult
+                {
+                    TypeName = type.Name,
+                    TypeId = type.Guid.ToString("D"),
+                    Scope = string.IsNullOrWhiteSpace(version) ? "type" : "version",
+                    Versions = versions.Select(v => v.VersionNumber?.ToString() ?? "").ToList(),
+                    DryRun = dryRun
+                };
+                result.Blockers.AddRange(blockers);
+                if (blockers.Count > 0)
+                    throw new InvalidOperationException($"'{type.Name}' was not deleted: " + string.Join("; ", blockers.Take(10)) + ".");
+                if (dryRun) return result;
+
+                if (string.IsNullOrWhiteSpace(version)) type.Delete();
+                else versions[0].Delete();
+                result.Deleted = true;
+                return result;
+            }
+        }
+
+        private static int SafeCount(Func<int> read)
+        {
+            try { return read(); }
+            catch (Exception ex) when (!(ex is OutOfMemoryException)) { return 0; }
+        }
+
         private static LibraryTypeFolder ResolveLibraryTypeFolder(LibraryTypeFolder root, string? path)
         {
             LibraryTypeFolder current = root;
@@ -230,6 +292,17 @@ namespace TiaOpennessMcp.Tia
             }
             return current;
         }
+    }
+
+    public sealed class LibraryTypeDeleteResult
+    {
+        public bool Deleted { get; set; }
+        public bool DryRun { get; set; }
+        public string TypeName { get; set; } = "";
+        public string TypeId { get; set; } = "";
+        public string Scope { get; set; } = "";
+        public List<string> Versions { get; set; } = new List<string>();
+        public List<string> Blockers { get; } = new List<string>();
     }
 
     public sealed class LibrarySdDocument

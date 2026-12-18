@@ -7,7 +7,7 @@ using TiaOpennessMcp.Tia;
 namespace TiaOpennessMcp.Tools
 {
     // Library types as SIMATIC SD (TIA Portal V21 Openness): export a type version as documents, create a type or a
-    // new version from documents in the project library.
+    // new version from documents in the project library, and delete a type or version of the project library.
     public partial class ToolRegistry
     {
         private void RegisterLibrarySdTools()
@@ -90,6 +90,21 @@ namespace TiaOpennessMcp.Tools
                         InactiveCultures = GetStringProp(args, "inactive_cultures")
                     }));
                 });
+
+            Register("tia_delete_library_type",
+                "Delete a library type, or one version of it, from the project library (LibraryType.Delete / LibraryTypeVersion.Delete). " +
+                "Refused when a version to delete has instances in a PLC of the project, is used by another type version, or has instances in master copies. " +
+                "Global libraries are not written. dry_run only reports what would be deleted and what blocks it. Runs as one TIA Portal transaction.",
+                schema =>
+                {
+                    schema.Properties["type_id"] = new ToolProperty { Type = "string", Description = "Library type ID (GUID) from tia_list_library_content. Preferred over type_name." };
+                    schema.Properties["type_name"] = new ToolProperty { Type = "string", Description = "Exact library type name; refused when several types have this name." };
+                    schema.Properties["version"] = new ToolProperty { Type = "string", Description = "Delete only this version (e.g. 0.0.1). Default: the whole type with all versions." };
+                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Only check, delete nothing (default false).", Default = false };
+                },
+                args => CallToolResult.Json(TiaManager.Instance.DeleteLibraryType(
+                    GetStringProp(args, "type_id"), GetStringProp(args, "type_name"), GetStringProp(args, "version"),
+                    GetBoolProp(args, "dry_run", false))));
         }
     }
 }

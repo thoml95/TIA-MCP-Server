@@ -117,7 +117,7 @@ internal static class PlcBlockToolTests
         Check(SimaticSdLogic.PickSdFormat(new string[0], "SimaticSD", "T") == "SimaticSD", "export_format is passed through when TIA Portal lists no formats");
         Throws<ArgumentException>(() => SimaticSdLogic.PickSdFormat(new[] { "SimaticML" }, "Pdf", "T"), "export_format that is not offered is rejected", "not offered");
         Throws<InvalidOperationException>(() => SimaticSdLogic.PickSdFormat(new[] { "SimaticML" }, null, "T"), "no SD format offered is reported", "no SIMATIC SD format");
-        Throws<InvalidOperationException>(() => SimaticSdLogic.PickSdFormat(new string[0], null, "T"), "no format offered is reported", "no export format");
+        Check(SimaticSdLogic.PickSdFormat(new string[0], null, "T") == "SimaticSD", "SimaticSD is tried when TIA Portal lists no formats");
 
         var tools = new ToolRegistry().GetTools();
         ToolDefinition export = tools.SingleOrDefault(candidate => candidate.Name == "tia_export_library_type_sd");
@@ -127,6 +127,9 @@ internal static class PlcBlockToolTests
         Check(create.InputSchema.Required != null && string.Join(",", create.InputSchema.Required) == "mode", "tia_create_library_type_from_sd requires mode");
         Check(string.Join(",", create.InputSchema.Properties["mode"].Enum) == "type,version", "mode enum");
         Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_create_library_type_from_sd"), "tia_create_library_type_from_sd runs in a project transaction");
+        ToolDefinition delete = tools.SingleOrDefault(candidate => candidate.Name == "tia_delete_library_type");
+        Check(delete != null && Equals(delete.InputSchema.Properties["dry_run"].Default, false), "tia_delete_library_type is registered with dry_run false");
+        Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_delete_library_type"), "tia_delete_library_type runs in a project transaction");
         FieldInfo serialized = typeof(ToolRegistry).GetField("SerializedTools", BindingFlags.NonPublic | BindingFlags.Static);
         Check(((HashSet<string>)serialized.GetValue(null)).Contains("tia_export_library_type_sd"), "tia_export_library_type_sd is serialized");
     }

@@ -1,0 +1,68 @@
+{
+  "name": "tia_create_library_type_from_sd",
+  "description": "Create a library type, or a new version of an existing type, in the project library from SIMATIC SD documents (CreateFromDocuments, TIA Portal V21). mode \u0027type\u0027 creates a new type in folder_path (LibraryTypeComposition.CreateFromDocuments); mode \u0027version\u0027 adds a version to the type given by type_id or type_name (LibraryTypeVersionComposition.CreateFromDocuments; override replaces an existing in-work version). The documents are given inline (s7dcl_content, optional s7res_content) or as a server-local directory with file_name (the document name without extension), e.g. from tia_export_library_type_sd. plc_name passes that PLC as the target environment for resolving dependencies. The new version may be in work; release it in TIA Portal before instantiating it. Fail-safe (S7_Safety) documents are refused. Global libraries are not written. Runs as one TIA Portal transaction: on an error nothing is kept.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "description": "\u0027type\u0027 (new library type) or \u0027version\u0027 (new version of an existing type).",
+        "enum": [
+          "type",
+          "version"
+        ]
+      },
+      "s7dcl_content": {
+        "type": "string",
+        "description": "The .s7dcl document. Use this or directory with file_name."
+      },
+      "s7res_content": {
+        "type": "string",
+        "description": "Optional .s7res document (YAML) with the multilingual comments."
+      },
+      "directory": {
+        "type": "string",
+        "description": "Fully qualified server-local folder that holds the documents (and a version info file, if any)."
+      },
+      "file_name": {
+        "type": "string",
+        "description": "Document name without extension inside directory, e.g. \u0027MyFB\u0027 for MyFB.s7dcl and MyFB.s7res. Required with directory."
+      },
+      "folder_path": {
+        "type": "string",
+        "description": "mode \u0027type\u0027: library type folder, slash-separated; the folder must exist. Default: the top-level types folder."
+      },
+      "type_id": {
+        "type": "string",
+        "description": "mode \u0027version\u0027: library type ID (GUID). Preferred over type_name."
+      },
+      "type_name": {
+        "type": "string",
+        "description": "mode \u0027version\u0027: exact library type name."
+      },
+      "override": {
+        "type": "boolean",
+        "description": "mode \u0027version\u0027: replace an existing in-work version (CreateOptions.Override). Default false.",
+        "default": false
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Optional PLC used as the target environment for the documents\u0027 dependencies."
+      },
+      "inactive_cultures": {
+        "type": "string",
+        "description": "Texts in .s7res for languages that are not active in the project: \u0027fail\u0027 (default), \u0027skip\u0027 (SkipInactiveCultures) or \u0027activate\u0027 (ActivateInactiveCultures).",
+        "enum": [
+          "fail",
+          "skip",
+          "activate"
+        ],
+        "default": "fail"
+      }
+    },
+    "required": [
+      "mode"
+    ],
+    "additionalProperties": false
+  }
+}
