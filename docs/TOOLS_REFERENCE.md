@@ -282,7 +282,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | `include_xml` | boolean | No | `false` | Also return SimaticML in `XmlContent` when source text is returned. A failed SimaticML export is then reported in `Warnings` instead of failing the call. |
   | `with_dependencies` | boolean | No | `false` | Generate the source together with the blocks and types it depends on. Not supported with `format: "sd"`: the call is rejected before TIA Portal is called, because SIMATIC SD exports exactly one object per call (request each dependency separately or use `tia_export_project_files` with `block_format: "sd"`). |
 - **Result fields:** `Name`, `Number`, `BlockType`, `ProgrammingLanguage`, `Format` (`source`, `xml` or `sd`), `Source`, `SourceFileExtension` (`.scl`, `.awl`, `.db`, `.udt` or `.s7dcl`), `IsKnowHowProtected`, `XmlContent` (only with `format: "xml"`, `include_xml: true` or the fallback), `SdResources` (only with `format: "sd"` when TIA Portal wrote a `.s7res`), `Warnings`, and `ExtractedScl`.
-- **SIMATIC SD (`format: "sd"`):** uses `PlcBlock.ExportAsDocuments` / `PlcType.ExportAsDocuments` (TIA Portal V21). `Source` holds the `.s7dcl` document (code, interface and properties; LAD/FBD in the V21 text syntax, SCL in SCL syntax), `SdResources` the `.s7res` YAML with the multilingual comments. Supported: LAD, FBD, SCL, mixed-language blocks, DBs and UDTs. STL and GRAPH blocks and know-how protected objects are rejected before TIA Portal is called. `PartialSuccess` and TIA Portal messages are listed in `Warnings`. SIMATIC SD does not carry the OB type and number, the IEC check, alarms, supervisions and some block attributes, so use it for reading and diffs, not as a backup.
+- **SIMATIC SD (`format: "sd"`):** uses `PlcBlock.ExportAsDocuments` / `PlcType.ExportAsDocuments` (TIA Portal V21). `Source` holds the `.s7dcl` document (code, interface and properties; LAD/FBD in the V21 text syntax, SCL in SCL syntax), `SdResources` the `.s7res` YAML with the multilingual comments. Supported: LAD, FBD, SCL, mixed-language blocks, DBs and UDTs. STL and GRAPH blocks and know-how protected objects are rejected before TIA Portal is called (GRAPH with a hint to `xml`, because TIA Portal generates no source for GRAPH). `PartialSuccess` and TIA Portal messages are listed in `Warnings`. SIMATIC SD does not carry the OB type and number, the IEC check, alarms, supervisions and some block attributes, so use it for reading and diffs, not as a backup.
 - **V21 / V21.1:** the calls belong to the V21 Openness API, which V21.1 also uses, so the same build runs on both (tested live on V21.0). V21.1 adds an `S7_MLC`/`S7_Comment` pragma pair per comment and puts reference-language comments into the `.s7dcl`, so the same block gives a different `.s7dcl` on V21.0 and V21.1.
 - **UDTs:** a UDT result has `BlockType` `"PlcType"`, `ProgrammingLanguage` `"UDT"` and `Number` 0.
 - **Re-import:** only the source of a single SCL block generated without `with_dependencies` can be edited and passed to `tia_import_scl_block`. STL (`.awl`) and UDT (`.udt`) source and output with dependencies cannot.
@@ -2278,13 +2278,19 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
   The `.s7dcl` and `.s7res` of one object are written as a pair: new contents go to temporary files first and the
   previous files are backed up, so when replacing the second file fails (for example a read-only file) the first is
   restored, the error is listed in `Errors` and neither file is counted as changed. If the restore fails too, the error
-  names the affected paths and the `.bak-*` backup is kept next to the file.
+  names the affected paths and the `.bak-*` backup is kept next to the file. Backups are own copies with the
+  read-only flag cleared, so they are removed after a successful restore; the original keeps its attributes.
+  When an object loses its last comment, its previous `.s7res` is deleted in the same unit, but only with
+  `remove_stale` and only when the previous `tia-export.json` lists it (a same-named file the tool did not write
+  stays). If that delete fails, both previous files are restored, the error is listed in `Errors`, nothing of that
+  object is counted and its manifest entries are kept.
 - Deterministic: the SimaticML `DocumentInfo/Created` stamp and the AML `LastWritingDateTime` are removed, and the
   random AML element IDs are replaced by name-based GUIDs (references rewritten), so re-exporting an unchanged
   project changes no file. Normalised files still import (verified with `tia_import_block` and `tia_import_aml`).
 - Files are written only when their content changes; files of deleted objects listed in the previous
   `tia-export.json` are removed (`remove_stale`). Inconsistent or know-how protected blocks are reported in
-  `Errors` and keep their previous file; compile first.
+  `Errors` and keep their previous file; compile first (know-how protected blocks cannot be exported at all). A stale
+  file that cannot be deleted is listed in `Errors` and stays in the manifest.
 
 ### `tia_archive_project`
 - **Parameters:** `target_directory` (required); `file_name` (default `<project>_<yyyyMMdd_HHmm>.zap21`);

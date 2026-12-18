@@ -52,8 +52,11 @@ namespace TiaOpennessMcp.Tia
             {
                 case "STL":
                 case "F_STL":
-                case "GRAPH":
                     return $"SIMATIC SD in TIA Portal V21 supports LAD, FBD, SCL, data blocks and PLC data types, not {programmingLanguage}; use format 'source' or 'xml'";
+                case "GRAPH":
+                case "F_GRAPH":
+                    // TIA Portal generates no source text for GRAPH either, so only SimaticML remains.
+                    return $"SIMATIC SD in TIA Portal V21 supports LAD, FBD, SCL, data blocks and PLC data types, not {programmingLanguage}; use format 'xml'";
                 default:
                     return null;
             }
