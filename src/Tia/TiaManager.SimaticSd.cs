@@ -213,7 +213,7 @@ namespace TiaOpennessMcp.Tia
             if (info.Kind == "OB")
                 result.Warnings.Add("SIMATIC SD does not keep the OB type: TIA Portal imports the OB as a program cycle OB with an automatic number. Check the OB type, number and priority after the import.");
             if (!result.ResourcesIncluded)
-                result.Warnings.Add("No .s7res document was given, so the multilingual comments are not imported. LAD blocks may need a .s7res with en-US texts.");
+                result.Warnings.Add("No .s7res document was given, so the multilingual comments (network titles, comments) are not imported.");
 
             if (dryRun)
             {
@@ -240,6 +240,8 @@ namespace TiaOpennessMcp.Tia
                 DocumentResultState state;
                 DocumentResultMessageComposition messages;
                 IEngineeringObject? imported = null;
+                try
+                {
                 if (isType)
                 {
                     DocumentImportResultForTypes typeResult = typeTarget!.ImportFromDocuments(new DirectoryInfo(tempDir), baseName, options);
@@ -253,6 +255,12 @@ namespace TiaOpennessMcp.Tia
                     state = blockResult.State;
                     messages = blockResult.Messages;
                     imported = blockResult.ImportedPlcBlocks?.Cast<PlcBlock>().FirstOrDefault(b => string.Equals(b.Name, info.Name, StringComparison.OrdinalIgnoreCase));
+                }
+                }
+                catch (EngineeringException ex) when (cultures == "fail" && ex.Message.IndexOf("culture", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    throw new InvalidOperationException(
+                        ex.Message + " The .s7res has texts in a language that is not active in the project: pass inactive_cultures 'skip' to leave them out or 'activate' to add the language to the project.", ex);
                 }
 
                 result.State = state.ToString();
