@@ -302,9 +302,6 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
-        private static string NormalizeGroupPath(string? path) =>
-            string.Join("/", (path ?? "").Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim()));
-
         private static string? TryReadText(Func<string> read)
         {
             try { return read(); }
