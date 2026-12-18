@@ -243,7 +243,7 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["with_dependencies"] = new ToolProperty
                     {
                         Type = "boolean",
-                        Description = "Generate the source together with the blocks and types it depends on (default false). Such output holds several blocks and cannot be passed to tia_import_scl_block.",
+                        Description = "Generate the source together with the blocks and types it depends on (default false). Such output holds several blocks and cannot be passed to tia_import_scl_block. Only for format 'auto'/'source': with format 'sd' the call is rejected, because SIMATIC SD exports one object per call.",
                         Default = false
                     };
                     schema.Required = new List<string> { "block_name" };
