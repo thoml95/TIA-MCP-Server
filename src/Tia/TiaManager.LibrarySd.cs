@@ -140,10 +140,23 @@ namespace TiaOpennessMcp.Tia
             LibraryImportOptions options = cultures == "skip" ? LibraryImportOptions.SkipInactiveCultures
                 : cultures == "activate" ? LibraryImportOptions.ActivateInactiveCultures
                 : LibraryImportOptions.None;
+            // Checked before anything is created: without transactions a late error would leave the new type behind.
+            Version? releaseNumber = SimaticSdLogic.ParseLibraryReleaseVersion(r.Release, r.ReleaseVersion);
+            string? directoryBaseName = null;
+            if (!string.IsNullOrWhiteSpace(r.Directory))
+            {
+                if (string.IsNullOrWhiteSpace(r.FileName))
+                    throw new ArgumentException("file_name (the document name without extension) is required with directory.");
+                // Keeps dots ("Pump.v2"); only a trailing .s7dcl is removed.
+                directoryBaseName = SimaticSdLogic.LibraryDocumentBaseName(r.FileName);
+            }
 
             using (LibraryHandle handle = OpenLibrary("project"))
             {
-                PlcSoftware plc = FindPlc(r.PlcName);
+                // The write target is chosen explicitly, never by device order (FindPlc would take the first PLC).
+                var plcs = new List<PlcSoftware>();
+                WalkAllPlcs((dev, item, candidate) => plcs.Add(candidate));
+                PlcSoftware plc = plcs[SimaticSdLogic.SelectLibraryPlcIndex(plcs.Select(p => p.Name).ToList(), r.PlcName)];
                 string tempDir = Path.Combine(Path.GetTempPath(), "tia_mcp_libsd_create_" + Guid.NewGuid().ToString("N"));
                 string directory;
                 string baseName;
@@ -151,9 +164,7 @@ namespace TiaOpennessMcp.Tia
                 {
                     directory = Path.GetFullPath(r.Directory!);
                     if (!Directory.Exists(directory)) throw new DirectoryNotFoundException($"directory not found: {directory}");
-                    baseName = string.IsNullOrWhiteSpace(r.FileName)
-                        ? throw new ArgumentException("file_name (the document name without extension) is required with directory.")
-                        : Path.GetFileNameWithoutExtension(r.FileName!.Trim());
+                    baseName = directoryBaseName!;
                 }
                 else
                 {
@@ -236,11 +247,8 @@ namespace TiaOpennessMcp.Tia
 
                     if (r.Release)
                     {
-                        Version? number = null;
-                        if (!string.IsNullOrWhiteSpace(r.ReleaseVersion) && !Version.TryParse(r.ReleaseVersion!.Trim().TrimStart('V', 'v'), out number))
-                            throw new ArgumentException($"release_version '{r.ReleaseVersion}' is not a version number such as 1.0.0.");
                         created.Release(CreateOrReleaseDependenciesMode.DoNotAutomaticallyCreateOrReleaseDependencies,
-                            number ?? created.VersionNumber, string.IsNullOrWhiteSpace(r.Author) ? Environment.UserName : r.Author!.Trim(), r.Comment ?? "");
+                            releaseNumber ?? created.VersionNumber, string.IsNullOrWhiteSpace(r.Author) ? Environment.UserName : r.Author!.Trim(), r.Comment ?? "");
                         result.Released = true;
                     }
 
@@ -284,8 +292,7 @@ namespace TiaOpennessMcp.Tia
                         int count = 0;
                         try { count = versions[0].FindInstances(plc)?.Count ?? 0; }
                         catch (Exception ex) when (!(ex is OutOfMemoryException)) { blockers.Add($"instances in '{plc.Name}' could not be checked ({ex.Message})"); }
-                        if (count > 0 && !deleteTestInstance)
-                            blockers.Add($"V{versions[0].VersionNumber} is the only version, so discarding it deletes the type and its test instance in PLC '{plc.Name}'; pass delete_test_instance true to allow that");
+                        SimaticSdLogic.AddDiscardTestInstanceBlocker(versions[0].VersionNumber?.ToString() ?? "?", plc.Name, count, deleteTestInstance, blockers);
                     }
                 }
                 foreach (LibraryTypeVersion v in discard ? new List<LibraryTypeVersion>() : versions)
@@ -297,10 +304,10 @@ namespace TiaOpennessMcp.Tia
                         catch (Exception ex) when (!(ex is OutOfMemoryException)) { blockers.Add($"V{v.VersionNumber}: instances in '{plc.Name}' could not be checked ({ex.Message})"); }
                         if (count > 0) blockers.Add($"V{v.VersionNumber} has {count} instance(s) in PLC '{plc.Name}'");
                     }
-                    int dependents = SafeCount(() => v.Dependents.Count);
-                    if (dependents > 0) blockers.Add($"V{v.VersionNumber} is used by {dependents} other type version(s)");
-                    int masterCopies = SafeCount(() => v.MasterCopiesContainingInstances.Count);
-                    if (masterCopies > 0) blockers.Add($"V{v.VersionNumber} has instances in {masterCopies} master cop(ies)");
+                    // A count that cannot be read blocks the delete instead of counting as 0.
+                    LibraryTypeVersion current = v;
+                    SimaticSdLogic.AddLibraryDependencyBlockers(current.VersionNumber?.ToString() ?? "?",
+                        () => current.Dependents.Count, () => current.MasterCopiesContainingInstances.Count, blockers);
                 }
 
                 var result = new LibraryTypeDeleteResult
@@ -311,17 +318,14 @@ namespace TiaOpennessMcp.Tia
                     Versions = versions.Select(v => v.VersionNumber?.ToString() ?? "").ToList(),
                     DryRun = dryRun
                 };
-                result.Blockers.AddRange(blockers);
-                if (blockers.Count > 0)
-                    throw new InvalidOperationException($"'{type.Name}' was not deleted: " + string.Join("; ", blockers.Take(10)) + ".");
-
-                result.Action = discard ? "discard" : "delete";
-                if (dryRun) return result;
-                if (discard) versions[0].Discard();
-                else if (string.IsNullOrWhiteSpace(version)) type.Delete();
-                else versions[0].Delete();
-                result.Deleted = true;
-                return result;
+                LibraryTypeVersion first = versions[0];
+                bool wholeType = string.IsNullOrWhiteSpace(version);
+                return SimaticSdLogic.FinishLibraryDelete(result, blockers, discard ? "discard" : "delete", dryRun, () =>
+                {
+                    if (discard) first.Discard();
+                    else if (wholeType) type.Delete();
+                    else first.Delete();
+                });
             }
         }
 
@@ -337,12 +341,6 @@ namespace TiaOpennessMcp.Tia
             string typeName = SafeString(() => version.TypeObject.Name);
             return $"'{name}' is the test instance of library type '{typeName}' V{version.VersionNumber}, which is in work. " +
                 $"TIA Portal does not delete it; release the version, or discard it with tia_delete_library_type (type_name '{typeName}', version '{version.VersionNumber}'), first.";
-        }
-
-        private static int SafeCount(Func<int> read)
-        {
-            try { return read(); }
-            catch (Exception ex) when (!(ex is OutOfMemoryException)) { return 0; }
         }
 
         private static LibraryTypeFolder ResolveLibraryTypeFolder(LibraryTypeFolder root, string? path)

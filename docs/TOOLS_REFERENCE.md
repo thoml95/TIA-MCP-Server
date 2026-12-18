@@ -2623,13 +2623,19 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   **test instance** of the new version, which is in work. A new type is refused when the PLC already has an object
   of that name.
 - **Parameters:** `mode` (required: `type`, `version`), `s7dcl_content` (+ optional `s7res_content`) or `directory`
-  with `file_name` (document name without extension, e.g. a folder written by `tia_export_library_type_sd`),
+  with `file_name` (document name without extension, e.g. a folder written by `tia_export_library_type_sd`; dots are
+  part of the name, so `Pump.v2` reads `Pump.v2.s7dcl`/`Pump.v2.s7res`, a trailing `.s7dcl` is removed and a path is
+  refused),
   `folder_path` (library type folder for `mode: "type"`), `type_id` / `type_name` (for `mode: "version"`; must match
   the declared name), `override` (replace an in-work version; TIA Portal refuses a new version while the latest one
   is in work), `plc_name`, `group_path` (group of the test instance), `inactive_cultures` (`fail`, `skip`,
   `activate`), `release` (default `false`), `release_version`, `author`, `comment`.
 - The type is named after the declaration in the `.s7dcl`; TIA Portal assigns a new type GUID. OBs, DBs and
   documents with the `S7_Safety` pragma are refused.
+- `plc_name` is required when the project has several PLCs: the PLC that gets the test instance is never chosen by
+  device order. An unknown or ambiguous name is refused before anything is created.
+- `release_version` is checked before anything is created (`1.0.0`, `V1.0.0`, `v1.0.0`; spaces are ignored), so an
+  invalid number cannot leave a new type or a replaced in-work version behind, also with transactions off.
 - **Returns:** `Created`, `Library`, `Mode`, `Released`, `PlcName`, `InstanceName`, `InstanceGroupPath`, `TypeName`,
   `TypeId`, `Version`, `VersionState`, `State`, `Messages`. Runs in a project transaction.
 
@@ -2639,8 +2645,10 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   Discarding the only version removes the type and TIA Portal deletes the test instance in the PLC too; that needs
   `delete_test_instance: true`.
 - Refused when a version to delete has instances in a PLC (`FindInstances`), dependents, or instances in master
-  copies (`Blockers` in the error). **Parameters:** `type_id` or `type_name`, `version`, `delete_test_instance`
-  (default `false`), `dry_run` (default `false`).
+  copies (`Blockers` in the error). A count that cannot be read (`Dependents`, `MasterCopiesContainingInstances`)
+  is a blocker too, naming the version, the query and the error, also in a dry run. **Parameters:** `type_id` or
+  `type_name`, `version`, `delete_test_instance` (default `false`), `dry_run` (default `false`; must be a JSON
+  boolean: `"true"`, `1`, `null`, arrays and objects are rejected before anything runs).
 - **Returns:** `Deleted`, `DryRun`, `Action` (`delete`, `discard`), `TypeName`, `TypeId`, `Scope` (`type`,
   `version`), `Versions`, `Blockers`. Runs in a project transaction.
 - TIA Portal does not delete the test instance of an in-work version with `Delete()` and shows a modal dialog

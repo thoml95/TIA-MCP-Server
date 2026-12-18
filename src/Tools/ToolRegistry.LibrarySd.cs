@@ -54,15 +54,15 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["s7dcl_content"] = new ToolProperty { Type = "string", Description = "The .s7dcl document. Use this or directory with file_name." };
                     schema.Properties["s7res_content"] = new ToolProperty { Type = "string", Description = "Optional .s7res document (YAML) with the multilingual comments." };
                     schema.Properties["directory"] = new ToolProperty { Type = "string", Description = "Fully qualified server-local folder that holds the documents (and a version info file, if any)." };
-                    schema.Properties["file_name"] = new ToolProperty { Type = "string", Description = "Document name without extension inside directory, e.g. 'MyFB' for MyFB.s7dcl and MyFB.s7res. Required with directory." };
+                    schema.Properties["file_name"] = new ToolProperty { Type = "string", Description = "Document name without extension inside directory, e.g. 'MyFB' for MyFB.s7dcl and MyFB.s7res. Dots are part of the name ('Pump.v2' reads Pump.v2.s7dcl); a trailing .s7dcl is removed; no path. Required with directory." };
                     schema.Properties["folder_path"] = new ToolProperty { Type = "string", Description = "mode 'type': library type folder, slash-separated; the folder must exist. Default: the top-level types folder." };
                     schema.Properties["type_id"] = new ToolProperty { Type = "string", Description = "mode 'version': library type ID (GUID). Preferred over type_name." };
                     schema.Properties["type_name"] = new ToolProperty { Type = "string", Description = "mode 'version': exact library type name." };
                     schema.Properties["override"] = new ToolProperty { Type = "boolean", Description = "mode 'version': replace an existing in-work version (CreateOptions.Override). Default false.", Default = false };
-                    schema.Properties["plc_name"] = new ToolProperty { Type = "string", Description = "PLC that gets the test instance (the target environment); required when the project has several PLCs." };
+                    schema.Properties["plc_name"] = new ToolProperty { Type = "string", Description = "PLC that gets the test instance (the target environment); required when the project has several PLCs (never chosen by device order)." };
                     schema.Properties["group_path"] = new ToolProperty { Type = "string", Description = "Block group (FB/FC) or PLC data type group for the instance, slash-separated; the group must exist. Default: top level." };
                     schema.Properties["release"] = new ToolProperty { Type = "boolean", Description = "Release the new version after creating it. Default false (the version stays in work).", Default = false };
-                    schema.Properties["release_version"] = new ToolProperty { Type = "string", Description = "With release: version number to release as, e.g. 1.0.0. Default: the number TIA Portal gave the new version." };
+                    schema.Properties["release_version"] = new ToolProperty { Type = "string", Description = "With release: version number to release as, e.g. 1.0.0 (a leading V is accepted). Checked before anything is created. Default: the number TIA Portal gave the new version." };
                     schema.Properties["author"] = new ToolProperty { Type = "string", Description = "With release: author. Default: the Windows user name." };
                     schema.Properties["comment"] = new ToolProperty { Type = "string", Description = "With release: version comment." };
                     schema.Properties["inactive_cultures"] = new ToolProperty
@@ -115,11 +115,16 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["type_name"] = new ToolProperty { Type = "string", Description = "Exact library type name; refused when several types have this name." };
                     schema.Properties["version"] = new ToolProperty { Type = "string", Description = "Delete (or, when in work, discard) only this version, e.g. 1.0.1. Default: the whole type with all versions." };
                     schema.Properties["delete_test_instance"] = new ToolProperty { Type = "boolean", Description = "Allow discarding the only (in-work) version, which also deletes its test instance (the FB, FC or PLC data type) in the PLC. Default false.", Default = false };
-                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Only check, delete nothing (default false).", Default = false };
+                    schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Only check, delete nothing (default false). Must be a JSON boolean; a string, number or null is rejected.", Default = false };
                 },
-                args => CallToolResult.Json(TiaManager.Instance.DeleteLibraryType(
-                    GetStringProp(args, "type_id"), GetStringProp(args, "type_name"), GetStringProp(args, "version"),
-                    GetBoolProp(args, "dry_run", false), GetBoolProp(args, "delete_test_instance", false))));
+                args =>
+                {
+                    // Strict: "true", 1 or null must not fall back to false and run Delete/Discard.
+                    bool dryRun = GetNullableBoolProp(args, "dry_run") ?? false;
+                    return CallToolResult.Json(TiaManager.Instance.DeleteLibraryType(
+                        GetStringProp(args, "type_id"), GetStringProp(args, "type_name"), GetStringProp(args, "version"),
+                        dryRun, GetBoolProp(args, "delete_test_instance", false)));
+                });
         }
     }
 }

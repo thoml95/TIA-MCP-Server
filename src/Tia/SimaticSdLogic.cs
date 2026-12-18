@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -234,6 +235,121 @@ namespace TiaOpennessMcp.Tia
         }
 
         public const string DefaultSdFormat = "SimaticSD";
+
+        /// <summary>
+        /// Picks the PLC that gets the test instance of tia_create_library_type_from_sd. Without plc_name only a project
+        /// with exactly one PLC is accepted (the device order must never choose the write target); a name that is not
+        /// found or matches several PLCs is refused. Returns the index into names, so equal names keep their object.
+        /// </summary>
+        public static int SelectLibraryPlcIndex(IReadOnlyList<string> names, string? requested)
+        {
+            if (names.Count == 0)
+                throw new InvalidOperationException("No PLC software found in the current project.");
+            if (string.IsNullOrWhiteSpace(requested))
+            {
+                if (names.Count == 1) return 0;
+                throw new ArgumentException($"plc_name is required when the project has several PLCs ({string.Join(", ", names)}). Nothing was created.");
+            }
+
+            string wanted = requested!.Trim();
+            int found = -1;
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (!string.Equals(names[i], wanted, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found >= 0) throw new ArgumentException($"plc_name '{wanted}' is ambiguous: several PLCs have this name. Nothing was created.");
+                found = i;
+            }
+            if (found < 0) throw new InvalidOperationException($"PLC software '{wanted}' was not found in the project. Nothing was created.");
+            return found;
+        }
+
+        /// <summary>
+        /// release_version of tia_create_library_type_from_sd, checked before anything is created. Null when release is
+        /// off or no number is given (TIA Portal's number is used); a leading V and spaces are accepted.
+        /// </summary>
+        public static Version? ParseLibraryReleaseVersion(bool release, string? value)
+        {
+            if (!release || string.IsNullOrWhiteSpace(value)) return null;
+            if (!Version.TryParse(value!.Trim().TrimStart('V', 'v').Trim(), out Version? number))
+                throw new ArgumentException($"release_version '{value}' is not a version number such as 1.0.0. Nothing was created.");
+            return number;
+        }
+
+        /// <summary>
+        /// The SIMATIC SD document base name from file_name: dots in the name are kept ("Pump.v2"), at most one
+        /// trailing .s7dcl is removed, and a path or invalid file name is refused.
+        /// </summary>
+        public static string LibraryDocumentBaseName(string? value)
+        {
+            string name = (value ?? "").Trim();
+            if (name.Length > 0 && (Path.IsPathRooted(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                name.Contains("/") || name.Contains("\\")))
+                throw new ArgumentException("file_name must be a document name without a path.");
+            if (name.EndsWith(TiaManager.SdDeclarationExtension, StringComparison.OrdinalIgnoreCase))
+                name = name.Substring(0, name.Length - TiaManager.SdDeclarationExtension.Length);
+            if (string.IsNullOrWhiteSpace(name) || name == "." || name == "..")
+                throw new ArgumentException("file_name must contain a document name (without extension).");
+            return name;
+        }
+
+        /// <summary>The .s7dcl and .s7res paths TIA Portal reads for directory and file_name.</summary>
+        public static string[] LibraryDocumentPaths(string directory, string? fileName)
+        {
+            string baseName = LibraryDocumentBaseName(fileName);
+            return new[]
+            {
+                Path.Combine(directory, baseName + TiaManager.SdDeclarationExtension),
+                Path.Combine(directory, baseName + TiaManager.SdResourceExtension)
+            };
+        }
+
+        /// <summary>
+        /// Reads one dependency count for tia_delete_library_type. A failing read is a blocker (version, source and
+        /// error) and returns null, so an unknown count can never let a delete through.
+        /// </summary>
+        public static int? ReadLibraryDependencyCount(Func<int> read, string version, string source, ICollection<string> blockers)
+        {
+            try { return read(); }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                blockers.Add($"V{version}: {source} could not be checked ({ex.Message})");
+                return null;
+            }
+        }
+
+        /// <summary>Adds the blockers from the Dependents and MasterCopiesContainingInstances of one version.</summary>
+        public static void AddLibraryDependencyBlockers(string version, Func<int> dependents, Func<int> masterCopies, ICollection<string> blockers)
+        {
+            int? users = ReadLibraryDependencyCount(dependents, version, "Dependents", blockers);
+            if (users > 0) blockers.Add($"V{version} is used by {users} other type version(s)");
+            int? copies = ReadLibraryDependencyCount(masterCopies, version, "MasterCopiesContainingInstances", blockers);
+            if (copies > 0) blockers.Add($"V{version} has instances in {copies} master cop(ies)");
+        }
+
+        /// <summary>Discarding the only version also deletes its test instance; that needs delete_test_instance.</summary>
+        public static void AddDiscardTestInstanceBlocker(string version, string plcName, int instanceCount, bool deleteTestInstance, ICollection<string> blockers)
+        {
+            if (instanceCount > 0 && !deleteTestInstance)
+                blockers.Add($"V{version} is the only version, so discarding it deletes the type and its test instance in PLC '{plcName}'; pass delete_test_instance true to allow that");
+        }
+
+        /// <summary>
+        /// End of tia_delete_library_type: any blocker refuses the call (also in a dry run), a dry run returns without
+        /// calling mutate, and Deleted is set only after mutate (Delete or Discard) returned.
+        /// </summary>
+        public static LibraryTypeDeleteResult FinishLibraryDelete(LibraryTypeDeleteResult result, IReadOnlyCollection<string> blockers, string action, bool dryRun, Action mutate)
+        {
+            result.Blockers.Clear();
+            result.Blockers.AddRange(blockers);
+            if (blockers.Count > 0)
+                throw new InvalidOperationException($"'{result.TypeName}' was not deleted: " + string.Join("; ", blockers.Take(10)) + ".");
+            result.Action = action;
+            result.DryRun = dryRun;
+            if (dryRun) return result;
+            mutate();
+            result.Deleted = true;
+            return result;
+        }
 
         /// <summary>The requested format if TIA Portal offers it, else the offered format that names SIMATIC SD.</summary>
         public static string PickSdFormat(IReadOnlyList<string> offered, string? requested, string typeName)

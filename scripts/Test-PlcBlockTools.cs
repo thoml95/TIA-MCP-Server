@@ -110,6 +110,7 @@ internal static class PlcBlockToolTests
         Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_import_sd_block"), "tia_import_sd_block runs in a project transaction");
         Throws<ArgumentException>(() => PlcImportSource.Resolve(null, @"C:\a.xml", "s7dcl_content", new[] { ".s7dcl" }, false), "file_path must be .s7dcl", ".s7dcl");
         TestLibrarySd(transactional);
+        TestLibrarySdReviewFixes();
     }
 
     private static void TestLibrarySd(FieldInfo transactional)
@@ -621,5 +622,148 @@ internal static class PlcBlockToolTests
         {
             TiaManager.Instance.UseProjectTransactions = previous;
         }
+    }
+    // PR 6 review findings: PLC target, strict dry_run, release_version before creating, dotted base names, unreadable dependencies.
+    private static void TestLibrarySdReviewFixes()
+    {
+        var registry = new ToolRegistry();
+
+        // 1. Target PLC.
+        var names = new[] { "PLC_A", "PLC_B" };
+        foreach (string missing in new string[] { null, "", "  " })
+            Throws<ArgumentException>(() => SimaticSdLogic.SelectLibraryPlcIndex(names, missing), "multiple PLCs require a target", "plc_name");
+        Throws<ArgumentException>(() => SimaticSdLogic.SelectLibraryPlcIndex(new[] { "PLC_B", "PLC_A" }, null), "multiple PLCs require a target in any order", "plc_name");
+        Check(SimaticSdLogic.SelectLibraryPlcIndex(new[] { "PLC_A" }, null) == 0, "one PLC may be selected implicitly");
+        Check(SimaticSdLogic.SelectLibraryPlcIndex(names, "plc_b") == 1, "explicit second PLC wins, ignoring case");
+        Check(SimaticSdLogic.SelectLibraryPlcIndex(new[] { "PLC_B", "PLC_A" }, "PLC_A") == 1, "explicit PLC is found independent of order");
+        Throws<InvalidOperationException>(() => SimaticSdLogic.SelectLibraryPlcIndex(names, "PLC_C"), "unknown target never falls back to first PLC", "not found");
+        Throws<InvalidOperationException>(() => SimaticSdLogic.SelectLibraryPlcIndex(new string[0], null), "empty project is rejected", "No PLC");
+        Throws<ArgumentException>(() => SimaticSdLogic.SelectLibraryPlcIndex(new[] { "PLC_A", "plc_a" }, "PLC_A"), "duplicate target is ambiguous", "ambiguous");
+        Throws<ArgumentException>(() => SimaticSdLogic.SelectLibraryPlcIndex(new[] { "plc_a", "PLC_A" }, "PLC_A"), "duplicate target is ambiguous in any order", "ambiguous");
+
+        // 2. Strict dry_run on tia_delete_library_type.
+        const string deleteTool = "tia_delete_library_type";
+        foreach (string value in new[] { "\"true\"", "\"false\"", "1", "0", "null", "[]", "{}" })
+        {
+            ExpectError(registry, deleteTool, "{\"type_name\":\"ZZ_SDLIB_Test\",\"dry_run\":" + value + "}", "dry_run must be a boolean");
+            ExpectError(registry, deleteTool, "{\"type_name\":\"ZZ_SDLIB_Test\",\"version\":\"0.0.1\",\"delete_test_instance\":true,\"dry_run\":" + value + "}", "dry_run must be a boolean");
+        }
+        ExpectError(registry, deleteTool, Json(new { type_name = "ZZ_SDLIB_Test", dry_run = true }), "Not attached to TIA Portal");
+        ExpectError(registry, deleteTool, Json(new { type_name = "ZZ_SDLIB_Test", dry_run = false }), "Not attached to TIA Portal");
+        ExpectError(registry, deleteTool, Json(new { type_name = "ZZ_SDLIB_Test" }), "Not attached to TIA Portal");
+
+        // 3. release_version is checked before anything is created, with and without transactions.
+        const string createTool = "tia_create_library_type_from_sd";
+        const string sd = "FUNCTION_BLOCK \"ZZ_SDLIB_Test\"\nBEGIN\nEND_FUNCTION_BLOCK\n";
+        bool previous = TiaManager.Instance.UseProjectTransactions;
+        try
+        {
+            foreach (bool transactions in new[] { true, false })
+            {
+                TiaManager.Instance.UseProjectTransactions = transactions;
+                ExpectError(registry, createTool, Json(new { mode = "type", s7dcl_content = sd, release = true, release_version = "1.x.0" }), "release_version '1.x.0'");
+                ExpectError(registry, createTool, Json(new Dictionary<string, object> { { "mode", "version" }, { "type_name", "ZZ_SDLIB_Test" }, { "override", true }, { "s7dcl_content", sd }, { "release", true }, { "release_version", "1.x.0" } }), "release_version '1.x.0'");
+                ExpectError(registry, createTool, Json(new { mode = "type", s7dcl_content = sd, release = true, release_version = "v1.0.0" }), "Not attached to TIA Portal");
+            }
+        }
+        finally
+        {
+            TiaManager.Instance.UseProjectTransactions = previous;
+        }
+        Check(SimaticSdLogic.ParseLibraryReleaseVersion(true, " V1.2.3 ") == new Version(1, 2, 3), "version prefix and whitespace are accepted");
+        Check(SimaticSdLogic.ParseLibraryReleaseVersion(true, "1.0.0") == new Version(1, 0, 0), "plain version is accepted");
+        Check(SimaticSdLogic.ParseLibraryReleaseVersion(true, "v1.0.0") == new Version(1, 0, 0), "lower-case v is accepted");
+        Check(SimaticSdLogic.ParseLibraryReleaseVersion(true, null) == null && SimaticSdLogic.ParseLibraryReleaseVersion(true, "  ") == null, "use the version assigned by TIA");
+        Check(SimaticSdLogic.ParseLibraryReleaseVersion(false, "bad") == null, "release disabled ignores the number");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseLibraryReleaseVersion(true, "1.x.0"), "invalid version is refused", "release_version");
+
+        // 4. Dotted base names.
+        foreach (string input in new[] { "Pump.v2", "Pump.v2.s7dcl", "Pump.v2.S7DCL", " Pump.v2 " })
+            Check(SimaticSdLogic.LibraryDocumentBaseName(input) == "Pump.v2", "dotted basename survives: " + input);
+        Check(SimaticSdLogic.LibraryDocumentBaseName("Pump") == "Pump", "plain name survives");
+        Check(SimaticSdLogic.LibraryDocumentBaseName("A.B.C") == "A.B.C", "all dots survive");
+        Check(SimaticSdLogic.LibraryDocumentBaseName("A.s7dcl.s7dcl") == "A.s7dcl", "only one .s7dcl is removed");
+        foreach (string bad in new string[] { null, "", " ", ".", "..", ".s7dcl", "../Pump", @"sub\Pump", @"C:\Temp\Pump", "a:b" })
+            Throws<ArgumentException>(() => SimaticSdLogic.LibraryDocumentBaseName(bad), "invalid file name is rejected: " + bad, "file_name");
+
+        string dir = Path.Combine(_temporary, "libsd-basename");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "Pump.s7dcl"), "FUNCTION_BLOCK \"PumpOld\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        File.WriteAllText(Path.Combine(dir, "Pump.v2.s7dcl"), "FUNCTION_BLOCK \"PumpNew\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        File.WriteAllText(Path.Combine(dir, "Pump.v2.s7res"), "en-US: {}\n");
+        string[] paths = SimaticSdLogic.LibraryDocumentPaths(dir, "Pump.v2");
+        Check(SimaticSdLogic.ParseDeclaration(File.ReadAllText(paths[0])).Name == "PumpNew", "Pump.v2 reads Pump.v2.s7dcl, not Pump.s7dcl");
+        Check(paths[1].EndsWith("Pump.v2.s7res") && File.Exists(paths[1]), "Pump.v2 pairs with Pump.v2.s7res");
+        File.Delete(paths[0]);
+        Check(!File.Exists(SimaticSdLogic.LibraryDocumentPaths(dir, "Pump.v2")[0]) && File.Exists(Path.Combine(dir, "Pump.s7dcl")), "missing Pump.v2.s7dcl is not replaced by Pump.s7dcl");
+        ExpectError(registry, createTool, Json(new { mode = "type", directory = dir, file_name = "../Pump" }), "file_name");
+
+        // 5. Unreadable dependencies block the delete.
+        foreach (string source in new[] { "Dependents", "MasterCopiesContainingInstances" })
+        {
+            var blockers = new List<string>();
+            int? count = SimaticSdLogic.ReadLibraryDependencyCount(() => { throw new InvalidOperationException("read failed"); }, "1.2.3", source, blockers);
+            Check(!count.HasValue && blockers.Count == 1 && blockers[0].Contains("1.2.3") && blockers[0].Contains(source) && blockers[0].Contains("read failed"), "unreadable dependency blocks " + source);
+            blockers.Clear();
+            Check(SimaticSdLogic.ReadLibraryDependencyCount(() => 0, "1.2.3", source, blockers) == 0 && blockers.Count == 0, "confirmed zero is allowed");
+        }
+
+        Func<int> fails = () => { throw new InvalidOperationException("read failed"); };
+        Func<int> zero = () => 0;
+        Func<int> two = () => 2;
+        foreach (string scope in new[] { "type", "version" })
+        {
+            foreach (bool dryRun in new[] { true, false })
+            {
+                DeleteCase(scope, dryRun, new[] { fails }, new[] { zero }, "Dependents", false);
+                DeleteCase(scope, dryRun, new[] { zero }, new[] { fails }, "MasterCopiesContainingInstances", false);
+                List<string> both = DeleteCase(scope, dryRun, new[] { fails }, new[] { fails }, "could not be checked", false);
+                Check(both.Count == 2 && both[0].Contains("Dependents") && both[1].Contains("MasterCopiesContainingInstances"), "both unreadable counts are listed (" + scope + ")");
+                DeleteCase(scope, dryRun, new[] { two }, new[] { zero }, "is used by 2 other type version", false);
+                DeleteCase(scope, dryRun, new[] { zero }, new[] { two }, "has instances in 2 master cop", false);
+            }
+            DeleteCase(scope, false, new[] { zero, fails }, new[] { zero, zero }, "V1.0.2: Dependents", false);
+            DeleteCase(scope, true, new[] { zero }, new[] { zero }, null, true);
+            DeleteCase(scope, false, new[] { zero }, new[] { zero }, null, true);
+        }
+
+        // Discard of the only in-work version with a test instance.
+        int discards = 0;
+        var discardBlockers = new List<string>();
+        SimaticSdLogic.AddDiscardTestInstanceBlocker("0.0.1", "PLC_1", 1, false, discardBlockers);
+        Throws<InvalidOperationException>(() => SimaticSdLogic.FinishLibraryDelete(NewDeleteResult("version"), discardBlockers, "discard", false, () => discards++), "discard without consent is refused", "delete_test_instance");
+        Check(discards == 0, "discard without consent does not run");
+        discardBlockers.Clear();
+        SimaticSdLogic.AddDiscardTestInstanceBlocker("0.0.1", "PLC_1", 1, true, discardBlockers);
+        LibraryTypeDeleteResult preview = SimaticSdLogic.FinishLibraryDelete(NewDeleteResult("version"), discardBlockers, "discard", true, () => discards++);
+        Check(discards == 0 && preview.Action == "discard" && preview.DryRun && !preview.Deleted, "discard dry run with consent changes nothing");
+        LibraryTypeDeleteResult discarded = SimaticSdLogic.FinishLibraryDelete(NewDeleteResult("version"), discardBlockers, "discard", false, () => discards++);
+        Check(discards == 1 && discarded.Deleted && discarded.Action == "discard", "discard with consent runs exactly once");
+    }
+
+    private static LibraryTypeDeleteResult NewDeleteResult(string scope)
+    {
+        return new LibraryTypeDeleteResult { TypeName = "ZZ_SDLIB_Test", Scope = scope };
+    }
+
+    // Runs the production blocker collection and decision with counting delegates; returns the blockers.
+    private static List<string> DeleteCase(string scope, bool dryRun, Func<int>[] dependents, Func<int>[] masterCopies, string expectedBlocker, bool expectSuccess)
+    {
+        var blockers = new List<string>();
+        for (int i = 0; i < dependents.Length; i++)
+            SimaticSdLogic.AddLibraryDependencyBlockers("1.0." + (i + 1), dependents[i], masterCopies[i], blockers);
+        int deletes = 0;
+        string label = scope + " dry_run=" + dryRun + " expecting " + (expectedBlocker ?? "success");
+        if (expectSuccess)
+        {
+            LibraryTypeDeleteResult result = SimaticSdLogic.FinishLibraryDelete(NewDeleteResult(scope), blockers, "delete", dryRun, () => deletes++);
+            Check(result.Action == "delete" && result.DryRun == dryRun && result.Deleted == !dryRun && deletes == (dryRun ? 0 : 1), "delete decision: " + label);
+        }
+        else
+        {
+            Throws<InvalidOperationException>(() => SimaticSdLogic.FinishLibraryDelete(NewDeleteResult(scope), blockers, "delete", dryRun, () => deletes++), "blocked delete: " + label, expectedBlocker);
+            Check(deletes == 0, "no mutation: " + label);
+        }
+        return blockers;
     }
 }
