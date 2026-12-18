@@ -105,6 +105,7 @@ namespace TiaOpennessMcp.Tools
             Register("tia_delete_library_type",
                 "Delete a library type, or one version of it, from the project library (LibraryType.Delete / LibraryTypeVersion.Delete). " +
                 "A single version that is in work is discarded instead (LibraryTypeVersion.Discard): its test instance in the PLC goes back to the previous version. " +
+                "When that version is the only one, TIA Portal removes the whole type and deletes the test instance in the PLC too; that is refused unless delete_test_instance is true. " +
                 "Otherwise refused when a version to delete has instances in a PLC of the project, is used by another type version, or has instances in master copies; " +
                 "delete those instances first (TIA Portal does not delete the test instance of an in-work version, so discard that version first). " +
                 "Global libraries are not written. dry_run only reports what would be done and what blocks it. Runs as one TIA Portal transaction.",
@@ -113,11 +114,12 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["type_id"] = new ToolProperty { Type = "string", Description = "Library type ID (GUID) from tia_list_library_content. Preferred over type_name." };
                     schema.Properties["type_name"] = new ToolProperty { Type = "string", Description = "Exact library type name; refused when several types have this name." };
                     schema.Properties["version"] = new ToolProperty { Type = "string", Description = "Delete (or, when in work, discard) only this version, e.g. 1.0.1. Default: the whole type with all versions." };
+                    schema.Properties["delete_test_instance"] = new ToolProperty { Type = "boolean", Description = "Allow discarding the only (in-work) version, which also deletes its test instance (the FB, FC or PLC data type) in the PLC. Default false.", Default = false };
                     schema.Properties["dry_run"] = new ToolProperty { Type = "boolean", Description = "Only check, delete nothing (default false).", Default = false };
                 },
                 args => CallToolResult.Json(TiaManager.Instance.DeleteLibraryType(
                     GetStringProp(args, "type_id"), GetStringProp(args, "type_name"), GetStringProp(args, "version"),
-                    GetBoolProp(args, "dry_run", false))));
+                    GetBoolProp(args, "dry_run", false), GetBoolProp(args, "delete_test_instance", false))));
         }
     }
 }

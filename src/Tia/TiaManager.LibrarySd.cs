@@ -261,7 +261,7 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
-        public LibraryTypeDeleteResult DeleteLibraryType(string? typeId, string? typeName, string? version, bool dryRun)
+        public LibraryTypeDeleteResult DeleteLibraryType(string? typeId, string? typeName, string? version, bool dryRun, bool deleteTestInstance = false)
         {
             using (LibraryHandle handle = OpenLibrary("project"))
             {
@@ -276,6 +276,18 @@ namespace TiaOpennessMcp.Tia
                 var plcs = new List<PlcSoftware>();
                 WalkAllPlcs((dev, item, plc) => plcs.Add(plc));
                 var blockers = new List<string>();
+                // Discarding the only version removes the whole type, and TIA Portal also deletes its test instance in the PLC.
+                if (discard && type.Versions.Count == 1)
+                {
+                    foreach (PlcSoftware plc in plcs)
+                    {
+                        int count = 0;
+                        try { count = versions[0].FindInstances(plc)?.Count ?? 0; }
+                        catch (Exception ex) when (!(ex is OutOfMemoryException)) { blockers.Add($"instances in '{plc.Name}' could not be checked ({ex.Message})"); }
+                        if (count > 0 && !deleteTestInstance)
+                            blockers.Add($"V{versions[0].VersionNumber} is the only version, so discarding it deletes the type and its test instance in PLC '{plc.Name}'; pass delete_test_instance true to allow that");
+                    }
+                }
                 foreach (LibraryTypeVersion v in discard ? new List<LibraryTypeVersion>() : versions)
                 {
                     foreach (PlcSoftware plc in plcs)

@@ -128,7 +128,7 @@ internal static class PlcBlockToolTests
         Check(string.Join(",", create.InputSchema.Properties["mode"].Enum) == "type,version", "mode enum");
         Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_create_library_type_from_sd"), "tia_create_library_type_from_sd runs in a project transaction");
         ToolDefinition delete = tools.SingleOrDefault(candidate => candidate.Name == "tia_delete_library_type");
-        Check(delete != null && Equals(delete.InputSchema.Properties["dry_run"].Default, false), "tia_delete_library_type is registered with dry_run false");
+        Check(delete != null && Equals(delete.InputSchema.Properties["dry_run"].Default, false) && Equals(delete.InputSchema.Properties["delete_test_instance"].Default, false), "tia_delete_library_type is registered with dry_run and delete_test_instance false");
         Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_delete_library_type"), "tia_delete_library_type runs in a project transaction");
         FieldInfo serialized = typeof(ToolRegistry).GetField("SerializedTools", BindingFlags.NonPublic | BindingFlags.Static);
         Check(((HashSet<string>)serialized.GetValue(null)).Contains("tia_export_library_type_sd"), "tia_export_library_type_sd is serialized");
