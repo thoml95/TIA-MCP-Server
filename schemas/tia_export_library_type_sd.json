@@ -18,7 +18,7 @@
       },
       "output_directory": {
         "type": "string",
-        "description": "Optional fully qualified server-local folder for the files; created if missing. Existing files of the same name are overwritten by TIA Portal."
+        "description": "Optional fully qualified server-local folder for the files; created if missing. TIA Portal exports into a temporary folder first; existing files of the same name in output_directory are then replaced."
       },
       "include_version_info": {
         "type": "boolean",

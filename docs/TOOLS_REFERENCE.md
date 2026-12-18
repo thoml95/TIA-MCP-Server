@@ -2620,6 +2620,9 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   `Messages` (only for a non-success state).
 - TIA Portal V21 refuses type versions of a global library ("Cannot export a version of a type in the global
   library"); copy the type into the project library first. Serialized, not wrapped in a transaction.
+- TIA Portal refuses to export over existing files ("already exists"), so the export always goes into an own
+  temporary folder; with `output_directory` the files are then copied there and replace files of the same name.
+- An explicit `version` that two versions of the type share is refused instead of picking one of them.
 
 ### `tia_create_library_type_from_sd`
 - Creates a type (`mode: "type"`, `LibraryTypeComposition.CreateFromDocuments`) or a new version of an existing type
@@ -2641,7 +2644,16 @@ The three SIMATIC SD library tools work with the project library only (no `libra
 - `plc_name` is required when the project has several PLCs: the PLC that gets the test instance is never chosen by
   device order. An unknown or ambiguous name is refused before anything is created.
 - `release_version` is checked before anything is created (`1.0.0`, `V1.0.0`, `v1.0.0`; spaces are ignored), so an
-  invalid number cannot leave a new type or a replaced in-work version behind, also with transactions off.
+  invalid number cannot leave a new type or a replaced in-work version behind, also with transactions off. A release
+  never gives a second version the same number: with `mode: "version"` an explicit `release_version` that the type
+  already has is refused before the version is created, and the number TIA Portal assigned is checked before
+  `Release`.
+- After `CreateFromDocuments` the call fails (and the transaction rolls back) when TIA Portal's messages say that the
+  import did not work (`Syntax Error`, `Import failed …`, `The instance could not be generated.`; V21 can return
+  them with state `Warning` and still create a broken version) or when the PLC has no test instance of the new
+  version. Exporting such a broken version made TIA Portal V21 terminate in a live test, so it is never kept.
+- Directory and `file_name` are turned into one document source (directory, base name, `.s7dcl` and `.s7res` path)
+  that the existence check, the declaration scan and `CreateFromDocuments` all use. A missing `.s7res` is allowed.
 - **Returns:** `Created`, `Library`, `Mode`, `Released`, `PlcName`, `InstanceName`, `InstanceGroupPath`, `TypeName`,
   `TypeId`, `Version`, `VersionState`, `State`, `Messages`. Runs in a project transaction.
 
@@ -2654,7 +2666,8 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   copies (`Blockers` in the error). A count that cannot be read (`Dependents`, `MasterCopiesContainingInstances`)
   is a blocker too, naming the version, the query and the error, also in a dry run. **Parameters:** `type_id` or
   `type_name`, `version`, `delete_test_instance` (default `false`), `dry_run` (default `false`; must be a JSON
-  boolean: `"true"`, `1`, `null`, arrays and objects are rejected before anything runs).
+  boolean: `"true"`, `1`, `null`, arrays and objects are rejected before anything runs). A `version` number that
+  two versions share is refused instead of deleting one of them.
 - **Returns:** `Deleted`, `DryRun`, `Action` (`delete`, `discard`), `TypeName`, `TypeId`, `Scope` (`type`,
   `version`), `Versions`, `Blockers`. Runs in a project transaction.
 - TIA Portal does not delete the test instance of an in-work version with `Delete()` and shows a modal dialog

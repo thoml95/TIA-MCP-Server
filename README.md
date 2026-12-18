@@ -741,6 +741,16 @@ check container interface values and internal tags, and verify rollback. With
 inventory/hash/path checks and library copy inside a project rollback transaction.
 They never commit the test transaction or save the project.
 
+Optional live test of `tia_create_library_type_from_sd` (only against a disposable project copy, with explicit approval):
+```powershell
+.\scripts\Test-LibrarySdTransactions.ps1 -TiaProcessId 12345 -ExpectedProjectPath C:\Copies\Project1\Project1.ap21 -PlcName PLC_1 -AllowRollbackTests
+# Optional: a prepared in-work FB library type for the override rollback check.
+.\scripts\Test-LibrarySdTransactions.ps1 -TiaProcessId 12345 -ExpectedProjectPath C:\Copies\Project1\Project1.ap21 -PlcName PLC_1 -OverrideTypeName ZZ_SDLIB_Override -AllowRollbackTests
+```
+It checks the attached PID and project path first, proves that an invalid `release_version` changes nothing (with and
+without transactions), and creates a new type inside an outer transaction, observes type and test instance, and
+rolls the transaction back. It never saves, downloads or deletes; without `-AllowRollbackTests` it does nothing.
+
 Run the offline checks added with v2.14.0 (after building; none of them connects to TIA Portal or PLCSIM):
 ```powershell
 .\scripts\Test-HmiToolBehaviors.ps1     # HMI tag delete/rename, item updates, text encoding, compile target, runtime settings
@@ -987,6 +997,7 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 * SIMATIC SD (read only): `tia_get_block_code` has `format: "sd"`. It returns the `.s7dcl` document in `Source` (`SourceFileExtension` `.s7dcl`) and the `.s7res` YAML with multilingual comments in the new `SdResources` field. It uses `PlcBlock.ExportAsDocuments` and `PlcType.ExportAsDocuments` (TIA Portal V21) and works for LAD, FBD, SCL, mixed-language blocks, DBs and UDTs. STL and GRAPH are rejected with a hint to use `source` or `xml`, and so are know-how protected objects. `auto` is unchanged.
 * `tia_export_project_files` has a new `block_format` parameter: `simaticml` (default, unchanged), `sd` or `both`. With `sd`, blocks and UDTs are written as `<name>.s7dcl` (and `<name>.s7res` when there are multilingual comments). STL and GRAPH blocks keep their `.xml` and are listed in the new `Warnings` field.
 * `tia_export_project_files` with SIMATIC SD writes the `.s7dcl` and `.s7res` of one object as a pair: if replacing the second file fails, the first is restored from a backup, so a declaration never stands next to old comments, and the export counters only count completed pairs.
+* Library SD review fixes: `tia_create_library_type_from_sd` fails (and rolls back) when TIA Portal reports a syntax error or a test instance that could not be generated, even with state `Warning`, and when the new version has no test instance; it never releases a second version under an existing number. A version number that two versions share is refused by export and delete instead of picking one. `tia_export_library_type_sd` with `output_directory` now replaces existing files. The PLC and group selection, the document source and the delete matrix run in one flow with offline tests.
 * `tia_import_sd_block` review fixes: the open project transaction is bound to the project it was opened on, and project switches (`tia_connect`, `tia_open_project`, …) wait for a running transaction call. A failed nested call can no longer be committed by the outer call. `dry_run` is decided before the dispatcher asks for a transaction, so previews need no exclusive access; invalid values fail before any transaction. `S7_Safety` only counts as an attribute name inside `{ ... }`, so a block named `"S7_Safety"` or an author `S7_Safety` is no longer refused. After the import the object, its `IsConsistent` state and (for blocks) its number must be readable, otherwise the import is rolled back; a collision check that cannot run is reported as such.
 * `tia_export_project_files` with SIMATIC SD: when an object loses its last comment, its previous `.s7res` is deleted together with the new `.s7dcl` (only with `remove_stale` and when the previous manifest lists it). A failed delete restores both files, is reported in `Errors` and keeps the manifest entries; a stale file that cannot be deleted no longer aborts the export. Backups of read-only files no longer stay behind after a restore. The STL/GRAPH fallback warning is only added once the `.xml` was written.
 * `tia_get_block_code` rejects `format: "sd"` together with `with_dependencies: true` instead of silently returning only the requested block: SIMATIC SD exports one object per call.
