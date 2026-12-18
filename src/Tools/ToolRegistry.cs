@@ -210,6 +210,8 @@ namespace TiaOpennessMcp.Tools
             // 12. tia_get_block_code
             Register("tia_get_block_code", "Read the code of a PLC block. By default (format 'auto') SCL, STL and DB blocks return the source text TIA Portal generates (Source, file extension .scl/.awl/.db) without SimaticML; other languages (LAD, FBD, GRAPH) and blocks whose source cannot be generated return SimaticML in XmlContent, with the reason in Warnings. " +
                 "format 'xml' always returns SimaticML; format 'source' fails instead of falling back. Source generation can fail while TIA Portal is online with the PLC. " +
+                "format 'sd' returns the SIMATIC SD document (TIA Portal V21: LAD, FBD, SCL, mixed-language blocks, DBs and PLC data types; not STL or GRAPH): the .s7dcl text in Source (SourceFileExtension .s7dcl) and the .s7res YAML with multilingual comments in SdResources. " +
+                "SIMATIC SD is far smaller than SimaticML for LAD/FBD but not lossless (OB type, IEC check, alarms and some block attributes are not part of it), so it is for reading and diffs. " +
                 "When no block has the name, a PLC data type (UDT) of that name is used (BlockType 'PlcType', ProgrammingLanguage 'UDT', source extension .udt). " +
                 "The source of a single SCL block (without dependencies) can be edited and passed to tia_import_scl_block. ExtractedScl is a deprecated copy of Source for SCL blocks. " +
                 "With include_xml, a failing SimaticML export is reported in Warnings instead of failing the call.",
@@ -228,8 +230,8 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["format"] = new ToolProperty
                     {
                         Type = "string",
-                        Description = "'auto' (default): generated source for SCL/STL/DB blocks and PLC data types, SimaticML otherwise or when generation fails. 'source': generated source only, fails if not possible. 'xml': SimaticML only.",
-                        Enum = new List<string> { "auto", "source", "xml" },
+                        Description = "'auto' (default): generated source for SCL/STL/DB blocks and PLC data types, SimaticML otherwise or when generation fails. 'source': generated source only, fails if not possible. 'xml': SimaticML only. 'sd': SIMATIC SD (.s7dcl in Source, .s7res in SdResources), fails if not possible.",
+                        Enum = new List<string> { "auto", "source", "xml", "sd" },
                         Default = "auto"
                     };
                     schema.Properties["include_xml"] = new ToolProperty

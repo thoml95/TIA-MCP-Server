@@ -265,7 +265,19 @@ internal static class PlcMetaTests
         Check((string)Invoke("ResolveBlockCodeFormat", "xml", "SCL") == "xml", "explicit xml");
         Check((string)Invoke("ResolveBlockCodeFormat", "source", "LAD") == "source", "explicit source stays source");
         Check((string)Invoke("ResolveBlockCodeFormat", "SCL", "SCL") == "source", "'scl' is an alias of source");
-        Throws<ArgumentException>(() => Invoke("ResolveBlockCodeFormat", "simatic_sd", "SCL"), "unknown format is rejected");
+        Throws<ArgumentException>(() => Invoke("ResolveBlockCodeFormat", "pdf", "SCL"), "unknown format is rejected");
+        Check((string)Invoke("ResolveBlockCodeFormat", "sd", "LAD") == "sd", "explicit sd");
+        Check((string)Invoke("ResolveBlockCodeFormat", "S7DCL", "FBD") == "sd", "'s7dcl' is an alias of sd");
+        Check((string)Invoke("ResolveBlockCodeFormat", "simatic_sd", "SCL") == "sd", "'simatic_sd' is an alias of sd");
+        Check((string)Invoke("ResolveBlockCodeFormat", null, "FBD") == "xml", "auto FBD stays xml (sd only on request)");
+        foreach (string language in new[] { "LAD", "FBD", "SCL", "DB", "UDT", "F_LAD" })
+            Check(Invoke("SimaticSdUnsupportedReason", language) == null, language + " may be exported as SIMATIC SD");
+        foreach (string language in new[] { "STL", "F_STL", "GRAPH" })
+            Check(((string)Invoke("SimaticSdUnsupportedReason", language)).Contains("not " + language), language + " is rejected for SIMATIC SD");
+        Check((string)Invoke("NormalizeExportBlockFormat", (string)null) == "simaticml", "export block_format defaults to simaticml");
+        Check((string)Invoke("NormalizeExportBlockFormat", "SD") == "sd", "export block_format sd");
+        Check((string)Invoke("NormalizeExportBlockFormat", "both") == "both", "export block_format both");
+        Throws<ArgumentException>(() => Invoke("NormalizeExportBlockFormat", "yaml"), "unknown export block_format is rejected");
 
         Check((string)Invoke("SourceExtensionFor", "SCL") == ".scl", "SCL -> .scl");
         Check((string)Invoke("SourceExtensionFor", "STL") == ".awl", "STL -> .awl");
@@ -279,6 +291,10 @@ internal static class PlcMetaTests
         string json = CallToolResult.Json(sourceOnly).Content[0].Text;
         Check(!json.Contains("XmlContent") && !json.Contains("ExtractedScl"), "source result leaves out XmlContent and ExtractedScl");
         Check(json.Contains("\"Source\"") && json.Contains("\"Format\": \"source\""), "source result carries Source and Format");
+        Check(!json.Contains("SdResources"), "source result leaves out SdResources");
+        var sd = new BlockExportResult { Name = "FB_Pump", Format = "sd", Source = "FUNCTION_BLOCK", SourceFileExtension = ".s7dcl", SdResources = "en-US: {}" };
+        string sdJson = CallToolResult.Json(sd).Content[0].Text;
+        Check(sdJson.Contains("\"SdResources\"") && sdJson.Contains(".s7dcl") && !sdJson.Contains("XmlContent"), "sd result carries SdResources and the .s7dcl extension");
     }
 
     private static void CompileChecks()

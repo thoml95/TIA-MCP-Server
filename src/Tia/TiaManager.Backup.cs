@@ -184,6 +184,27 @@ namespace TiaOpennessMcp.Tia
             return s.Length == 0 ? "_" : s;
         }
 
+        // Returns "simaticml", "sd" or "both" for tia_export_project_files block_format.
+        internal static string NormalizeExportBlockFormat(string? blockFormat)
+        {
+            string value = (blockFormat ?? "").Trim().ToLowerInvariant();
+            switch (value)
+            {
+                case "":
+                case "simaticml":
+                case "xml":
+                    return "simaticml";
+                case "sd":
+                case "simatic_sd":
+                case "s7dcl":
+                    return "sd";
+                case "both":
+                    return "both";
+                default:
+                    throw new ArgumentException($"block_format '{blockFormat}' is not supported; use simaticml, sd or both.");
+            }
+        }
+
         private static string JoinRel(params string[] parts) =>
             string.Join("/", parts.Where(p => !string.IsNullOrEmpty(p)));
 
@@ -258,8 +279,11 @@ namespace TiaOpennessMcp.Tia
             return GuidRegex.Replace(text, m => map.TryGetValue(m.Value, out var stable) ? stable : m.Value);
         }
 
-        public ProjectExportResult ExportProjectFiles(string outputDirectory, string? plcName, bool includeHardware, bool includeScl, bool removeStale)
+        public ProjectExportResult ExportProjectFiles(string outputDirectory, string? plcName, bool includeHardware, bool includeScl, bool removeStale, string? blockFormat = null)
         {
+            string format = NormalizeExportBlockFormat(blockFormat);
+            bool writeXml = format != "sd";
+            bool writeSd = format != "simaticml";
             EnsureProjectOpen();
             if (string.IsNullOrWhiteSpace(outputDirectory)) throw new ArgumentException("output_directory is required.");
             string root = Path.GetFullPath(outputDirectory);
@@ -283,6 +307,19 @@ namespace TiaOpennessMcp.Tia
                 }
             }
 
+            void RecordSd(PlcBlock? block, PlcType? type, string baseRel)
+            {
+                string name = block != null ? block.Name : type!.Name;
+                bool first = true;
+                foreach (var written in ExportSdToTree(block, type, Path.Combine(root, baseRel)))
+                {
+                    Record(baseRel + written.Extension, written.Changed);
+                    if (first)
+                        foreach (string message in written.Messages) report.Warnings.Add($"SIMATIC SD {name}: {message}");
+                    first = false;
+                }
+            }
+
             var plcs = new List<PlcSoftware>();
             WalkAllPlcs((dev, item, plc) =>
             {
@@ -301,11 +338,20 @@ namespace TiaOpennessMcp.Tia
                     {
                         string baseRel = JoinRel(plcDir, "blocks", rel, SafeFileName(block.Name));
                         report.Blocks++;
-                        Try($"block {block.Name}", () =>
+                        string language = block.ProgrammingLanguage.ToString();
+                        string? sdUnsupported = writeSd ? SimaticSdUnsupportedReason(language) : null;
+                        if (sdUnsupported != null)
+                            report.Warnings.Add($"block {block.Name}: {sdUnsupported}; written as SimaticML .xml instead.");
+                        if (writeXml || sdUnsupported != null)
                         {
-                            bool changed = ExportViaTemp(f => block.Export(f, ExportOptions.WithDefaults), Path.Combine(root, baseRel + ".xml"), NormalizeSimaticMl);
-                            Record(baseRel + ".xml", changed);
-                        });
+                            Try($"block {block.Name}", () =>
+                            {
+                                bool changed = ExportViaTemp(f => block.Export(f, ExportOptions.WithDefaults), Path.Combine(root, baseRel + ".xml"), NormalizeSimaticMl);
+                                Record(baseRel + ".xml", changed);
+                            });
+                        }
+                        if (writeSd && sdUnsupported == null)
+                            Try($"SIMATIC SD block {block.Name}", () => RecordSd(block, null, baseRel));
                         if (includeScl && block.ProgrammingLanguage == ProgrammingLanguage.SCL && block is IGenerateSource gs)
                         {
                             Try($"SCL source {block.Name}", () =>
@@ -323,9 +369,13 @@ namespace TiaOpennessMcp.Tia
                 {
                     foreach (PlcType type in group.Types)
                     {
-                        string fileRel = JoinRel(plcDir, "types", rel, SafeFileName(type.Name)) + ".xml";
+                        string typeBaseRel = JoinRel(plcDir, "types", rel, SafeFileName(type.Name));
+                        string fileRel = typeBaseRel + ".xml";
                         report.Types++;
-                        Try($"type {type.Name}", () => Record(fileRel, ExportViaTemp(f => type.Export(f, ExportOptions.WithDefaults), Path.Combine(root, fileRel), NormalizeSimaticMl)));
+                        if (writeXml)
+                            Try($"type {type.Name}", () => Record(fileRel, ExportViaTemp(f => type.Export(f, ExportOptions.WithDefaults), Path.Combine(root, fileRel), NormalizeSimaticMl)));
+                        if (writeSd)
+                            Try($"SIMATIC SD type {type.Name}", () => RecordSd(null, type, typeBaseRel));
                     }
                     foreach (PlcTypeUserGroup sub in group.Groups) Types(sub, JoinRel(rel, SafeFileName(sub.Name)));
                 }
@@ -665,5 +715,6 @@ namespace TiaOpennessMcp.Tia
         public int WatchTables { get; set; }
         public List<string> Removed { get; } = new List<string>();
         public List<string> Errors { get; } = new List<string>();
+        public List<string> Warnings { get; } = new List<string>();
     }
 }
