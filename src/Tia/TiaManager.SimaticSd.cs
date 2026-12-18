@@ -286,6 +286,17 @@ namespace TiaOpennessMcp.Tia
                     if (importedBlock is OB importedOb) result.ObType = TryReadText(() => importedOb.SecondaryType);
                     if (result.PreviousNumber != null && result.Number != null && result.PreviousNumber != result.Number)
                         result.Warnings.Add($"Block number changed from {result.PreviousNumber} to {result.Number}.");
+                    if (result.Number != null)
+                    {
+                        string kind = SimaticSdLogic.KindOfBlockType(GetBlockTypeName(importedBlock));
+                        List<string> sameNumber = CollectPlcBlockLocations(plc.BlockGroup)
+                            .Where(l => !string.Equals(l.Name, importedBlock.Name, StringComparison.OrdinalIgnoreCase) &&
+                                        TryReadBlockValue(() => l.Block.Number) == result.Number &&
+                                        SimaticSdLogic.KindOfBlockType(GetBlockTypeName(l.Block)) == kind)
+                            .Select(l => l.Name).ToList();
+                        if (sameNumber.Count > 0)
+                            result.Warnings.Add($"{kind} number {result.Number} is also used by {string.Join(", ", sameNumber)}; change the number (or the S7_BlockNumber pragma) before compiling.");
+                    }
                     if (result.PreviousObType != null && result.ObType != null && !string.Equals(result.PreviousObType, result.ObType, StringComparison.Ordinal))
                         result.Warnings.Add($"OB type changed from {result.PreviousObType} to {result.ObType}; SIMATIC SD does not keep the OB type.");
                 }
