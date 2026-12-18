@@ -7,6 +7,8 @@ using Siemens.Engineering;
 using Siemens.Engineering.Library;
 using Siemens.Engineering.Library.Types;
 using Siemens.Engineering.SW;
+using Siemens.Engineering.SW.Blocks;
+using Siemens.Engineering.SW.Types;
 
 namespace TiaOpennessMcp.Tia
 {
