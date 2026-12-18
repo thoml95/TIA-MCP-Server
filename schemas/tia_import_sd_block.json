@@ -31,7 +31,7 @@
       },
       "inactive_cultures": {
         "type": "string",
-        "description": "Texts in .s7res for languages that are not active in the project: \u0027fail\u0027 (default, TIA Portal decides), \u0027skip\u0027 (SkipInactiveCultures) or \u0027activate\u0027 (ActivateInactiveCultures, adds the languages to the project).",
+        "description": "Texts in .s7res for languages that are not active in the project: \u0027fail\u0027 (default: the import fails if the .s7res has texts in such a language), \u0027skip\u0027 (SkipInactiveCultures) or \u0027activate\u0027 (ActivateInactiveCultures, adds the languages to the project).",
         "enum": [
           "fail",
           "skip",
