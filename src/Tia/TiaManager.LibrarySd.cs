@@ -12,17 +12,19 @@ namespace TiaOpennessMcp.Tia
 {
     // Library types as SIMATIC SD (new in TIA Portal V21): LibraryTypeVersion.ExportAsDocuments writes a type version
     // as documents; LibraryTypeComposition.CreateFromDocuments creates a new type and
-    // LibraryTypeVersionComposition.CreateFromDocuments a new version of an existing type. Writing is limited to the
-    // project library.
+    // LibraryTypeVersionComposition.CreateFromDocuments a new version of an existing type. Everything works on the
+    // project library only.
     public partial class TiaManager
     {
         internal const long MaxInlineDocumentBytes = 2L * 1024 * 1024;
 
+        // TIA Portal V21 refuses ExportAsDocuments for type versions of a global library ("Cannot export a version of a
+        // type in the global library"), so only the project library is offered.
         public LibrarySdExportResult ExportLibraryTypeSd(
-            string? library, string? typeId, string? typeName, string? version,
+            string? typeId, string? typeName, string? version,
             string? outputDirectory, bool includeVersionInfo, string? exportFormat)
         {
-            using (LibraryHandle handle = OpenLibrary(library))
+            using (LibraryHandle handle = OpenLibrary("project"))
             {
                 LibraryType type = ResolveLibraryType(handle.Library, typeId, typeName);
                 LibraryTypeVersion typeVersion = ResolveTypeVersionForSd(type, version);
@@ -124,6 +126,9 @@ namespace TiaOpennessMcp.Tia
             }
         }
 
+        // CreateFromDocuments needs the PLC group as target environment: TIA Portal creates the object there as an
+        // instance of the new in-work type version (a PLC data type group for a UDT, a block group for a block).
+        // Without a target, or with the PLC software itself, it fails with "The selected target is invalid".
         public LibrarySdCreateResult CreateLibraryTypeFromSd(LibrarySdCreateRequest r)
         {
             string mode = (r.Mode ?? "").Trim().ToLowerInvariant();
@@ -136,7 +141,7 @@ namespace TiaOpennessMcp.Tia
 
             using (LibraryHandle handle = OpenLibrary("project"))
             {
-                IEngineeringObject? target = string.IsNullOrWhiteSpace(r.PlcName) ? null : FindPlc(r.PlcName);
+                PlcSoftware plc = FindPlc(r.PlcName);
                 string tempDir = Path.Combine(Path.GetTempPath(), "tia_mcp_libsd_create_" + Guid.NewGuid().ToString("N"));
                 string directory;
                 string baseName;
@@ -152,6 +157,7 @@ namespace TiaOpennessMcp.Tia
                 {
                     if (string.IsNullOrWhiteSpace(r.S7dclContent))
                         throw new ArgumentException("Pass s7dcl_content (with optional s7res_content) or directory and file_name.");
+                    // TIA Portal names the type after the declaration, not after the file; the file name only has to match.
                     directory = tempDir;
                     baseName = "import";
                     Directory.CreateDirectory(directory);
@@ -164,62 +170,86 @@ namespace TiaOpennessMcp.Tia
                 try
                 {
                     string declarationPath = Path.Combine(directory, baseName + SdDeclarationExtension);
-                    if (File.Exists(declarationPath))
+                    if (!File.Exists(declarationPath))
+                        throw new FileNotFoundException($"{baseName}{SdDeclarationExtension} was not found in {directory}.");
+                    SdDeclarationInfo info = SimaticSdLogic.ParseDeclaration(File.ReadAllText(declarationPath));
+                    if (info.IsSafety)
+                        throw new InvalidOperationException($"'{info.Name}' is a fail-safe object (S7_Safety pragma); this server never writes safety programs. Nothing was created.");
+                    if (info.Kind == "OB" || info.Kind == "DB")
+                        throw new InvalidOperationException($"'{info.Name}' is {(info.Kind == "OB" ? "an organization block" : "a data block")}; library types are FBs, FCs and PLC data types.");
+
+                    IEngineeringObject target;
+                    string groupPath = (r.GroupPath ?? "").Trim('/');
+                    if (info.Kind == "UDT")
                     {
-                        SdDeclarationInfo info = SimaticSdLogic.ParseDeclaration(File.ReadAllText(declarationPath));
-                        if (info.IsSafety)
-                            throw new InvalidOperationException($"'{info.Name}' is a fail-safe object (S7_Safety pragma); this server never writes safety programs. Nothing was created.");
+                        PlcTypeGroup group = ResolvePlcTypeGroup(plc, r.GroupPath);
+                        if (mode == "type" && FindTypeRecursive(plc.TypeGroup, info.Name) != null)
+                            throw new InvalidOperationException($"PLC '{plc.Name}' already has a PLC data type '{info.Name}'. TIA Portal creates the new type's instance in the PLC, so rename or delete the existing one first, or use mode 'version'.");
+                        target = group;
+                    }
+                    else
+                    {
+                        PlcBlockGroup group = ResolvePlcBlockGroup(plc, r.GroupPath);
+                        if (mode == "type" && FindBlockRecursive(plc.BlockGroup, info.Name) != null)
+                            throw new InvalidOperationException($"PLC '{plc.Name}' already has a block '{info.Name}'. TIA Portal creates the new type's instance in the PLC, so rename or delete the existing one first, or use mode 'version'.");
+                        target = group;
                     }
 
-                    var result = new LibrarySdCreateResult { Library = handle.Name, Mode = mode };
+                    var result = new LibrarySdCreateResult { Library = handle.Name, Mode = mode, PlcName = plc.Name, InstanceName = info.Name, InstanceGroupPath = groupPath };
                     TransferResultState state;
                     TransferResultMessageComposition messages;
+                    LibraryTypeVersion? created;
                     if (mode == "type")
                     {
                         LibraryTypeFolder folder = ResolveLibraryTypeFolder(handle.Library.TypeFolder, r.FolderPath);
-                        TypeCreateTransferResults created = target != null
-                            ? folder.Types.CreateFromDocuments(new DirectoryInfo(directory), baseName, target, options)
-                            : folder.Types.CreateFromDocuments(new DirectoryInfo(directory), baseName, options);
-                        state = created.TransferResultState;
-                        messages = created.Messages;
-                        LibraryType? type = created.CreatedType;
-                        if (type != null)
-                        {
-                            result.TypeName = type.Name;
-                            result.TypeId = type.Guid.ToString("D");
-                            LibraryTypeVersion? newest = type.Versions.Cast<LibraryTypeVersion>().OrderByDescending(v => v.VersionNumber).FirstOrDefault();
-                            result.Version = newest?.VersionNumber?.ToString();
-                            result.VersionState = newest?.State.ToString();
-                        }
+                        TypeCreateTransferResults createdType = folder.Types.CreateFromDocuments(new DirectoryInfo(directory), baseName, target, options);
+                        state = createdType.TransferResultState;
+                        messages = createdType.Messages;
+                        created = createdType.CreatedType?.Versions.Cast<LibraryTypeVersion>().OrderByDescending(v => v.VersionNumber).FirstOrDefault();
                     }
                     else
                     {
                         LibraryType type = ResolveLibraryType(handle.Library, r.TypeId, r.TypeName);
+                        if (!string.Equals(type.Name, info.Name, StringComparison.Ordinal))
+                            throw new ArgumentException($"The document declares '{info.Name}', but the library type is '{type.Name}'.");
                         CreateOptions create = r.Override ? CreateOptions.Override : CreateOptions.None;
-                        VersionCreateTransferResults created = target != null
-                            ? type.Versions.CreateFromDocuments(new DirectoryInfo(directory), baseName, target, create, options)
-                            : type.Versions.CreateFromDocuments(new DirectoryInfo(directory), baseName, create, options);
-                        state = created.TransferResultState;
-                        messages = created.Messages;
-                        result.TypeName = type.Name;
-                        result.TypeId = type.Guid.ToString("D");
-                        LibraryTypeVersion? version = created.CreatedVersion;
-                        result.Version = version?.VersionNumber?.ToString();
-                        result.VersionState = version?.State.ToString();
+                        VersionCreateTransferResults createdVersion = type.Versions.CreateFromDocuments(new DirectoryInfo(directory), baseName, target, create, options);
+                        state = createdVersion.TransferResultState;
+                        messages = createdVersion.Messages;
+                        created = createdVersion.CreatedVersion;
                     }
 
                     result.State = state.ToString();
-                    foreach (TransferResultMessage message in messages)
+                    if (state != TransferResultState.Success)
                     {
-                        if (!string.IsNullOrWhiteSpace(message.Message)) result.Messages.Add(message.Message.Trim());
-                        if (result.Messages.Count >= 50) break;
+                        foreach (TransferResultMessage message in messages)
+                        {
+                            if (!string.IsNullOrWhiteSpace(message.Message)) result.Messages.Add(message.Message.Trim());
+                            if (result.Messages.Count >= 50) break;
+                        }
                     }
-                    result.Created = result.TypeId != null && result.Version != null;
-                    if (!result.Created)
+                    if (created == null)
                         throw new InvalidOperationException("TIA Portal created no library type version from the documents." +
                             (result.Messages.Count > 0 ? " TIA Portal: " + string.Join(" | ", result.Messages.Take(10)) : ""));
-                    if (result.VersionState == LibraryTypeVersionState.InWork.ToString())
-                        result.Messages.Add("The new version is in work; release it in TIA Portal before it can be instantiated.");
+
+                    if (r.Release)
+                    {
+                        Version? number = null;
+                        if (!string.IsNullOrWhiteSpace(r.ReleaseVersion) && !Version.TryParse(r.ReleaseVersion!.Trim().TrimStart('V', 'v'), out number))
+                            throw new ArgumentException($"release_version '{r.ReleaseVersion}' is not a version number such as 1.0.0.");
+                        created.Release(CreateOrReleaseDependenciesMode.DoNotAutomaticallyCreateOrReleaseDependencies,
+                            number ?? created.VersionNumber, string.IsNullOrWhiteSpace(r.Author) ? Environment.UserName : r.Author!.Trim(), r.Comment ?? "");
+                        result.Released = true;
+                    }
+
+                    LibraryType owner = created.TypeObject;
+                    result.TypeName = owner.Name;
+                    result.TypeId = owner.Guid.ToString("D");
+                    result.Version = created.VersionNumber?.ToString();
+                    result.VersionState = created.State.ToString();
+                    result.Created = true;
+                    if (created.State == LibraryTypeVersionState.InWork)
+                        result.Messages.Add($"Version {result.Version} is in work and '{info.Name}' in PLC '{plc.Name}' is its test instance; release it (release: true, or in TIA Portal) before other PLCs can use it.");
                     return result;
                 }
                 finally
@@ -344,7 +374,12 @@ namespace TiaOpennessMcp.Tia
         public string? TypeName { get; set; }
         public bool Override { get; set; }
         public string? PlcName { get; set; }
+        public string? GroupPath { get; set; }
         public string? InactiveCultures { get; set; }
+        public bool Release { get; set; }
+        public string? ReleaseVersion { get; set; }
+        public string? Author { get; set; }
+        public string? Comment { get; set; }
     }
 
     public sealed class LibrarySdCreateResult
@@ -352,6 +387,10 @@ namespace TiaOpennessMcp.Tia
         public bool Created { get; set; }
         public string Library { get; set; } = "";
         public string Mode { get; set; } = "";
+        public bool Released { get; set; }
+        public string PlcName { get; set; } = "";
+        public string InstanceName { get; set; } = "";
+        public string InstanceGroupPath { get; set; } = "";
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? TypeName { get; set; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

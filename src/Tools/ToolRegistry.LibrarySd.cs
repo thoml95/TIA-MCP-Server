@@ -13,14 +13,14 @@ namespace TiaOpennessMcp.Tools
         private void RegisterLibrarySdTools()
         {
             Register("tia_export_library_type_sd",
-                "Read-only for the project. Export one version of a library type (PLC block type or PLC data type) of the project library or a global library as SIMATIC SD documents " +
+                "Read-only for the project. Export one version of a library type (PLC block type or PLC data type) of the project library as SIMATIC SD documents " +
                 "(LibraryTypeVersion.ExportAsDocuments, TIA Portal V21): the .s7dcl with code and interface and the .s7res with the multilingual comments. " +
                 "Without output_directory the documents are returned inline (up to 2 MiB each) and no file is kept; with output_directory they are written there. " +
                 "include_version_info adds the library version info file. The format is picked from the formats TIA Portal offers for the type (SupportedFormats in the result); pass export_format to choose another one. " +
+                "TIA Portal V21 does not export type versions of a global library this way; copy the type into the project library first. " +
                 "SIMATIC SD does not cover STL or GRAPH blocks; TIA Portal reports those in Messages or refuses.",
                 schema =>
                 {
-                    schema.Properties["library"] = new ToolProperty { Type = "string", Description = LibrarySelectorDescription };
                     schema.Properties["type_id"] = new ToolProperty { Type = "string", Description = "Library type ID (GUID) from tia_list_library_content. Preferred over type_name." };
                     schema.Properties["type_name"] = new ToolProperty { Type = "string", Description = "Exact library type name; refused when several types have this name." };
                     schema.Properties["version"] = new ToolProperty { Type = "string", Description = "Version number such as 1.0.2 (any state, also in work). Default: the default version, else the highest released version, else the highest version." };
@@ -34,18 +34,19 @@ namespace TiaOpennessMcp.Tools
                     if (!string.IsNullOrWhiteSpace(output) && !Path.IsPathRooted(output))
                         throw new ArgumentException("output_directory must be a fully qualified path.");
                     return CallToolResult.Json(TiaManager.Instance.ExportLibraryTypeSd(
-                        GetStringProp(args, "library"), GetStringProp(args, "type_id"), GetStringProp(args, "type_name"),
+                        GetStringProp(args, "type_id"), GetStringProp(args, "type_name"),
                         GetStringProp(args, "version"), output, GetBoolProp(args, "include_version_info", false),
                         GetStringProp(args, "export_format")));
                 });
 
             Register("tia_create_library_type_from_sd",
                 "Create a library type, or a new version of an existing type, in the project library from SIMATIC SD documents (CreateFromDocuments, TIA Portal V21). " +
-                "mode 'type' creates a new type in folder_path (LibraryTypeComposition.CreateFromDocuments); mode 'version' adds a version to the type given by type_id or type_name " +
-                "(LibraryTypeVersionComposition.CreateFromDocuments; override replaces an existing in-work version). The documents are given inline (s7dcl_content, optional s7res_content) " +
-                "or as a server-local directory with file_name (the document name without extension), e.g. from tia_export_library_type_sd. " +
-                "plc_name passes that PLC as the target environment for resolving dependencies. The new version may be in work; release it in TIA Portal before instantiating it. " +
-                "Fail-safe (S7_Safety) documents are refused. Global libraries are not written. Runs as one TIA Portal transaction: on an error nothing is kept.",
+                "TIA Portal also creates the FB, FC or PLC data type in the PLC (plc_name, group_path) as the test instance of the new version, which is in work. " +
+                "mode 'type' creates a new type in folder_path and is refused when the PLC already has an object of that name; mode 'version' adds a version to the type given by type_id or type_name " +
+                "(override replaces an existing in-work version). The documents are given inline (s7dcl_content, optional s7res_content) " +
+                "or as a server-local directory with file_name (the document name without extension), e.g. from tia_export_library_type_sd; the type is named after the declaration in the .s7dcl. " +
+                "release: true releases the new version (LibraryTypeVersion.Release, without releasing dependencies). " +
+                "OBs, DBs and fail-safe (S7_Safety) documents are refused. Global libraries are not written. Runs as one TIA Portal transaction: on an error nothing is kept.",
                 schema =>
                 {
                     schema.Properties["mode"] = new ToolProperty { Type = "string", Description = "'type' (new library type) or 'version' (new version of an existing type).", Enum = new List<string> { "type", "version" } };
@@ -58,7 +59,12 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["type_id"] = new ToolProperty { Type = "string", Description = "mode 'version': library type ID (GUID). Preferred over type_name." };
                     schema.Properties["type_name"] = new ToolProperty { Type = "string", Description = "mode 'version': exact library type name." };
                     schema.Properties["override"] = new ToolProperty { Type = "boolean", Description = "mode 'version': replace an existing in-work version (CreateOptions.Override). Default false.", Default = false };
-                    schema.Properties["plc_name"] = new ToolProperty { Type = "string", Description = "Optional PLC used as the target environment for the documents' dependencies." };
+                    schema.Properties["plc_name"] = new ToolProperty { Type = "string", Description = "PLC that gets the test instance (the target environment); required when the project has several PLCs." };
+                    schema.Properties["group_path"] = new ToolProperty { Type = "string", Description = "Block group (FB/FC) or PLC data type group for the instance, slash-separated; the group must exist. Default: top level." };
+                    schema.Properties["release"] = new ToolProperty { Type = "boolean", Description = "Release the new version after creating it. Default false (the version stays in work).", Default = false };
+                    schema.Properties["release_version"] = new ToolProperty { Type = "string", Description = "With release: version number to release as, e.g. 1.0.0. Default: the number TIA Portal gave the new version." };
+                    schema.Properties["author"] = new ToolProperty { Type = "string", Description = "With release: author. Default: the Windows user name." };
+                    schema.Properties["comment"] = new ToolProperty { Type = "string", Description = "With release: version comment." };
                     schema.Properties["inactive_cultures"] = new ToolProperty
                     {
                         Type = "string",
@@ -87,13 +93,18 @@ namespace TiaOpennessMcp.Tools
                         TypeName = GetStringProp(args, "type_name"),
                         Override = GetBoolProp(args, "override", false),
                         PlcName = GetStringProp(args, "plc_name"),
-                        InactiveCultures = GetStringProp(args, "inactive_cultures")
+                        GroupPath = GetStringProp(args, "group_path"),
+                        InactiveCultures = GetStringProp(args, "inactive_cultures"),
+                        Release = GetBoolProp(args, "release", false),
+                        ReleaseVersion = GetStringProp(args, "release_version"),
+                        Author = GetStringProp(args, "author"),
+                        Comment = GetStringProp(args, "comment")
                     }));
                 });
 
             Register("tia_delete_library_type",
                 "Delete a library type, or one version of it, from the project library (LibraryType.Delete / LibraryTypeVersion.Delete). " +
-                "Refused when a version to delete has instances in a PLC of the project, is used by another type version, or has instances in master copies. " +
+                "Refused when a version to delete has instances in a PLC of the project (delete or disconnect them first, e.g. the test instance that tia_create_library_type_from_sd created), is used by another type version, or has instances in master copies. " +
                 "Global libraries are not written. dry_run only reports what would be deleted and what blocks it. Runs as one TIA Portal transaction.",
                 schema =>
                 {
