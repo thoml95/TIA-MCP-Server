@@ -1130,6 +1130,8 @@ namespace TiaOpennessMcp.Tia
                 throw new ArgumentException($"Block '{blockName}' not found in PLC '{plc.Name}'.");
             }
 
+            string? testInstance = InWorkTestInstanceError(block, block.Name);
+            if (testInstance != null) throw new InvalidOperationException(testInstance);
             block.Delete();
         }
 

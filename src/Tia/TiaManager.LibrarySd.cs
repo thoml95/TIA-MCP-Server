@@ -270,10 +270,13 @@ namespace TiaOpennessMcp.Tia
                     ? type.Versions.Cast<LibraryTypeVersion>().ToList()
                     : new List<LibraryTypeVersion> { ResolveTypeVersion(type, version) };
 
+                // One in-work version: Discard reverts its test instance to the previous version (or unlinks it when
+                // there is none), so instances do not block it.
+                bool discard = !string.IsNullOrWhiteSpace(version) && versions[0].State == LibraryTypeVersionState.InWork;
                 var plcs = new List<PlcSoftware>();
                 WalkAllPlcs((dev, item, plc) => plcs.Add(plc));
                 var blockers = new List<string>();
-                foreach (LibraryTypeVersion v in versions)
+                foreach (LibraryTypeVersion v in discard ? new List<LibraryTypeVersion>() : versions)
                 {
                     foreach (PlcSoftware plc in plcs)
                     {
@@ -299,13 +302,29 @@ namespace TiaOpennessMcp.Tia
                 result.Blockers.AddRange(blockers);
                 if (blockers.Count > 0)
                     throw new InvalidOperationException($"'{type.Name}' was not deleted: " + string.Join("; ", blockers.Take(10)) + ".");
-                if (dryRun) return result;
 
-                if (string.IsNullOrWhiteSpace(version)) type.Delete();
+                result.Action = discard ? "discard" : "delete";
+                if (dryRun) return result;
+                if (discard) versions[0].Discard();
+                else if (string.IsNullOrWhiteSpace(version)) type.Delete();
                 else versions[0].Delete();
                 result.Deleted = true;
                 return result;
             }
+        }
+
+        // TIA Portal V21 refuses to delete the test instance of an in-work library type version and shows a modal
+        // dialog ("Löschen oder Ersetzen nicht möglich", 0026:000074) that blocks the Openness call until someone closes
+        // it, so such deletes are refused before calling Delete.
+        internal static string? InWorkTestInstanceError(IEngineeringObject obj, string name)
+        {
+            LibraryTypeVersion? version;
+            try { version = obj.GetService<LibraryTypeInstanceInfo>()?.LibraryTypeVersion; }
+            catch (Exception ex) when (!(ex is OutOfMemoryException)) { return null; }
+            if (version == null || version.State != LibraryTypeVersionState.InWork) return null;
+            string typeName = SafeString(() => version.TypeObject.Name);
+            return $"'{name}' is the test instance of library type '{typeName}' V{version.VersionNumber}, which is in work. " +
+                $"TIA Portal does not delete it; release the version, or discard it with tia_delete_library_type (type_name '{typeName}', version '{version.VersionNumber}'), first.";
         }
 
         private static int SafeCount(Func<int> read)
@@ -330,6 +349,8 @@ namespace TiaOpennessMcp.Tia
     {
         public bool Deleted { get; set; }
         public bool DryRun { get; set; }
+        // "delete" or "discard" (an in-work version is discarded; its test instance goes back to the previous version).
+        public string Action { get; set; } = "";
         public string TypeName { get; set; } = "";
         public string TypeId { get; set; } = "";
         public string Scope { get; set; } = "";
