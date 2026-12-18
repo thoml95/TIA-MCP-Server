@@ -23,7 +23,7 @@
       },
       "dry_run": {
         "type": "boolean",
-        "description": "Only check, delete nothing (default false).",
+        "description": "Only check, delete nothing (default false). Must be a JSON boolean; a string, number or null is rejected.",
         "default": false
       }
     },

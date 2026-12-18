@@ -26,7 +26,7 @@
       },
       "file_name": {
         "type": "string",
-        "description": "Document name without extension inside directory, e.g. \u0027MyFB\u0027 for MyFB.s7dcl and MyFB.s7res. Required with directory."
+        "description": "Document name without extension inside directory, e.g. \u0027MyFB\u0027 for MyFB.s7dcl and MyFB.s7res. Dots are part of the name (\u0027Pump.v2\u0027 reads Pump.v2.s7dcl); a trailing .s7dcl is removed; no path. Required with directory."
       },
       "folder_path": {
         "type": "string",
@@ -47,7 +47,7 @@
       },
       "plc_name": {
         "type": "string",
-        "description": "PLC that gets the test instance (the target environment); required when the project has several PLCs."
+        "description": "PLC that gets the test instance (the target environment); required when the project has several PLCs (never chosen by device order)."
       },
       "group_path": {
         "type": "string",
@@ -60,7 +60,7 @@
       },
       "release_version": {
         "type": "string",
-        "description": "With release: version number to release as, e.g. 1.0.0. Default: the number TIA Portal gave the new version."
+        "description": "With release: version number to release as, e.g. 1.0.0 (a leading V is accepted). Checked before anything is created. Default: the number TIA Portal gave the new version."
       },
       "author": {
         "type": "string",
