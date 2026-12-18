@@ -1,13 +1,9 @@
 {
   "name": "tia_export_library_type_sd",
-  "description": "Read-only for the project. Export one version of a library type (PLC block type or PLC data type) of the project library or a global library as SIMATIC SD documents (LibraryTypeVersion.ExportAsDocuments, TIA Portal V21): the .s7dcl with code and interface and the .s7res with the multilingual comments. Without output_directory the documents are returned inline (up to 2 MiB each) and no file is kept; with output_directory they are written there. include_version_info adds the library version info file. The format is picked from the formats TIA Portal offers for the type (SupportedFormats in the result); pass export_format to choose another one. SIMATIC SD does not cover STL or GRAPH blocks; TIA Portal reports those in Messages or refuses.",
+  "description": "Read-only for the project. Export one version of a library type (PLC block type or PLC data type) of the project library as SIMATIC SD documents (LibraryTypeVersion.ExportAsDocuments, TIA Portal V21): the .s7dcl with code and interface and the .s7res with the multilingual comments. Without output_directory the documents are returned inline (up to 2 MiB each) and no file is kept; with output_directory they are written there. include_version_info adds the library version info file. The format is picked from the formats TIA Portal offers for the type (SupportedFormats in the result); pass export_format to choose another one. TIA Portal V21 does not export type versions of a global library this way; copy the type into the project library first. SIMATIC SD does not cover STL or GRAPH blocks; TIA Portal reports those in Messages or refuses.",
   "parameters": {
     "type": "object",
     "properties": {
-      "library": {
-        "type": "string",
-        "description": "\u0027project\u0027 (default) for the project library, or the exact name or full file path of a global library (tia_list_global_libraries). A global library that is not open is opened read-only for this call and closed again."
-      },
       "type_id": {
         "type": "string",
         "description": "Library type ID (GUID) from tia_list_library_content. Preferred over type_name."

@@ -1,6 +1,6 @@
 {
   "name": "tia_create_library_type_from_sd",
-  "description": "Create a library type, or a new version of an existing type, in the project library from SIMATIC SD documents (CreateFromDocuments, TIA Portal V21). mode \u0027type\u0027 creates a new type in folder_path (LibraryTypeComposition.CreateFromDocuments); mode \u0027version\u0027 adds a version to the type given by type_id or type_name (LibraryTypeVersionComposition.CreateFromDocuments; override replaces an existing in-work version). The documents are given inline (s7dcl_content, optional s7res_content) or as a server-local directory with file_name (the document name without extension), e.g. from tia_export_library_type_sd. plc_name passes that PLC as the target environment for resolving dependencies. The new version may be in work; release it in TIA Portal before instantiating it. Fail-safe (S7_Safety) documents are refused. Global libraries are not written. Runs as one TIA Portal transaction: on an error nothing is kept.",
+  "description": "Create a library type, or a new version of an existing type, in the project library from SIMATIC SD documents (CreateFromDocuments, TIA Portal V21). TIA Portal also creates the FB, FC or PLC data type in the PLC (plc_name, group_path) as the test instance of the new version, which is in work. mode \u0027type\u0027 creates a new type in folder_path and is refused when the PLC already has an object of that name; mode \u0027version\u0027 adds a version to the type given by type_id or type_name (override replaces an existing in-work version). The documents are given inline (s7dcl_content, optional s7res_content) or as a server-local directory with file_name (the document name without extension), e.g. from tia_export_library_type_sd; the type is named after the declaration in the .s7dcl. release: true releases the new version (LibraryTypeVersion.Release, without releasing dependencies). OBs, DBs and fail-safe (S7_Safety) documents are refused. Global libraries are not written. Runs as one TIA Portal transaction: on an error nothing is kept.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -47,7 +47,28 @@
       },
       "plc_name": {
         "type": "string",
-        "description": "Optional PLC used as the target environment for the documents\u0027 dependencies."
+        "description": "PLC that gets the test instance (the target environment); required when the project has several PLCs."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Block group (FB/FC) or PLC data type group for the instance, slash-separated; the group must exist. Default: top level."
+      },
+      "release": {
+        "type": "boolean",
+        "description": "Release the new version after creating it. Default false (the version stays in work).",
+        "default": false
+      },
+      "release_version": {
+        "type": "string",
+        "description": "With release: version number to release as, e.g. 1.0.0. Default: the number TIA Portal gave the new version."
+      },
+      "author": {
+        "type": "string",
+        "description": "With release: author. Default: the Windows user name."
+      },
+      "comment": {
+        "type": "string",
+        "description": "With release: version comment."
       },
       "inactive_cultures": {
         "type": "string",
