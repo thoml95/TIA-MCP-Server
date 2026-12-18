@@ -61,6 +61,51 @@ internal static class PlcBlockToolTests
         TestSclBackupDecision();
         TestImportSourceResolution();
         TestRegistryGuards();
+        TestSimaticSd();
+    }
+
+    private static void TestSimaticSd()
+    {
+        const string ob = "{\n    S7_Optimized := \"TRUE\";\n    S7_PreferredLanguage := \"LAD\"\n}\nORGANIZATION_BLOCK \"Main\"\n    { S7_Language := \"LAD\" }\n    NETWORK\n        RUNG wire#powerrail\n        END_RUNG\n    END_NETWORK\nEND_ORGANIZATION_BLOCK\n";
+        SdDeclarationInfo main = SimaticSdLogic.ParseDeclaration(ob);
+        Check(main.Kind == "OB" && main.Name == "Main" && !main.IsSafety, "s7dcl OB is parsed");
+
+        SdDeclarationInfo fdb = SimaticSdLogic.ParseDeclaration("{\r\n    S7_Optimized := \"TRUE\";\r\n    S7_Safety := \"True\";\r\n}\r\nDATA_BLOCK Main_Safety_RTG1_DB : Main_Safety_RTG1\r\nEND_DATA_BLOCK\r\n");
+        Check(fdb.Kind == "DB" && fdb.Name == "Main_Safety_RTG1_DB" && fdb.IsSafety, "unquoted instance DB with S7_Safety pragma is parsed as safety");
+
+        SdDeclarationInfo udt = SimaticSdLogic.ParseDeclaration("TYPE\n    LGERF_typeDiagnose : STRUCT\n        status : Word := 16#7000;\n    END_STRUCT;\nEND_TYPE\n");
+        Check(udt.Kind == "UDT" && udt.Name == "LGERF_typeDiagnose", "s7dcl TYPE with the name on the next line is parsed");
+
+        SdDeclarationInfo fb = SimaticSdLogic.ParseDeclaration("\uFEFF// FUNCTION \"Fake\" in a comment\n(* DATA_BLOCK Hidden *)\nFUNCTION_BLOCK \"FB Pump\"\nVAR_INPUT\n  s : String := 'FUNCTION x';\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        Check(fb.Kind == "FB" && fb.Name == "FB Pump", "comments and string literals do not count as declarations");
+        Check(SimaticSdLogic.ParseDeclaration("FUNCTION \"FC_Add\" : Int\nBEGIN\nEND_FUNCTION\n").Kind == "FC", "FUNCTION is an FC");
+
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("FUNCTION \"A\" : Void\nEND_FUNCTION\nFUNCTION \"B\" : Void\nEND_FUNCTION\n"), "two declarations are rejected", "found 2");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("   "), "empty document is rejected", "empty");
+
+        Check(SimaticSdLogic.CheckImportAllowed(fb, false, false, null, null, null) == null, "new FB is allowed");
+        Check(SimaticSdLogic.CheckImportAllowed(fb, false, true, "FB", "LAD", false) == null, "replacing an FB with an FB is allowed");
+        Check(SimaticSdLogic.CheckImportAllowed(fdb, true, false, null, null, null).Contains("fail-safe"), "S7_Safety document is refused");
+        Check(SimaticSdLogic.CheckImportAllowed(fb, false, true, "FB", "F_LAD", false).Contains("fail-safe"), "existing F-block is never replaced");
+        Check(SimaticSdLogic.CheckImportAllowed(fb, false, true, "FB", "SCL", true).Contains("know-how"), "know-how protected block is refused");
+        Check(SimaticSdLogic.CheckImportAllowed(fb, false, true, "FC", "SCL", false).Contains("delete or rename"), "kind mismatch is refused");
+        Check(SimaticSdLogic.CheckImportAllowed(main, false, true, "OB", "LAD", false).Contains("allow_ob"), "OB needs allow_ob");
+        Check(SimaticSdLogic.CheckImportAllowed(main, true, true, "OB", "LAD", false) == null, "OB with allow_ob is allowed");
+
+        Check(SimaticSdLogic.KindOfBlockType("GlobalDB") == "DB" && SimaticSdLogic.KindOfBlockType("InstanceDB") == "DB", "DB block types map to DB");
+        Check(SimaticSdLogic.NormalizeInactiveCultures(null) == "fail" && SimaticSdLogic.NormalizeInactiveCultures("Skip") == "skip" &&
+              SimaticSdLogic.NormalizeInactiveCultures("activate") == "activate", "inactive_cultures values");
+        Throws<ArgumentException>(() => SimaticSdLogic.NormalizeInactiveCultures("ignore"), "unknown inactive_cultures is rejected", "fail, skip or activate");
+
+        ToolDefinition tool = new ToolRegistry().GetTools().SingleOrDefault(candidate => candidate.Name == "tia_import_sd_block");
+        Check(tool != null, "tia_import_sd_block is registered");
+        Check(tool.InputSchema.Required == null || tool.InputSchema.Required.Count == 0, "tia_import_sd_block has no required parameter (s7dcl_content or file_path)");
+        Check(Equals(tool.InputSchema.Properties["allow_ob"].Default, false) && Equals(tool.InputSchema.Properties["dry_run"].Default, false),
+            "allow_ob and dry_run default to false");
+        Check(string.Join(",", tool.InputSchema.Properties["inactive_cultures"].Enum) == "fail,skip,activate", "inactive_cultures enum");
+        FieldInfo transactional = typeof(ToolRegistry).GetField("TransactionalTools", BindingFlags.NonPublic | BindingFlags.Static);
+        Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_import_sd_block"), "tia_import_sd_block runs in a project transaction");
+        Throws<ArgumentException>(() => PlcImportSource.Resolve(null, @"C:\a.xml", "s7dcl_content", new[] { ".s7dcl" }, false), "file_path must be .s7dcl", ".s7dcl");
     }
 
     private static void TestRegistrations()
