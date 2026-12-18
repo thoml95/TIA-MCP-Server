@@ -2839,6 +2839,17 @@ namespace TiaOpennessMcp.Tools
             return defaultValue;
         }
 
+        // Like GetBoolProp, but a present value that is not a JSON true/false is an error instead of the default.
+        private static bool GetStrictBoolProp(JsonElement? element, string propName, bool defaultValue)
+        {
+            if (!element.HasValue || element.Value.ValueKind != JsonValueKind.Object ||
+                !element.Value.TryGetProperty(propName, out var prop))
+                return defaultValue;
+            if (prop.ValueKind == JsonValueKind.True) return true;
+            if (prop.ValueKind == JsonValueKind.False) return false;
+            throw new ArgumentException($"{propName} must be a JSON boolean (true or false), not {prop.ValueKind.ToString().ToLowerInvariant()}. Nothing was changed.");
+        }
+
         private static bool? GetNullableBoolProp(JsonElement? element, string propName)
         {
             if (!element.HasValue || element.Value.ValueKind != JsonValueKind.Object ||

@@ -62,6 +62,9 @@ internal static class PlcBlockToolTests
         TestImportSourceResolution();
         TestRegistryGuards();
         TestSimaticSd();
+        TestSimaticSdSafetyScanner();
+        TestSimaticSdDryRunValidation();
+        TestProjectTransactionCore();
     }
 
     private static void TestSimaticSd()
@@ -406,5 +409,191 @@ internal static class PlcBlockToolTests
         if (!success)
             throw new InvalidOperationException("FAIL: " + description);
         _checks++;
+    }
+    private const string FbBody = "FUNCTION_BLOCK \"FB_Pump\"\nVAR_INPUT\n  run : Bool;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n";
+
+    // Review finding: the old regex comment stripping let "// (*" ... "// *)" swallow an S7_Safety header.
+    private static void TestSimaticSdSafetyScanner()
+    {
+        SdDeclarationInfo hidden = SimaticSdLogic.ParseDeclaration("// (*\n{ S7_Safety := \"True\" }\n// *)\nDATA_BLOCK \"F_Data\"\n{ S7_Optimized := \"TRUE\" }\nVERSION : 0.1\nSTRUCT\n  x : Bool;\nEND_STRUCT;\nBEGIN\nEND_DATA_BLOCK\n");
+        Check(hidden.IsSafety && hidden.Kind == "DB" && hidden.Name == "F_Data", "1: safety header between // (* and // *) is detected");
+
+        SdDeclarationInfo fdb = SimaticSdLogic.ParseDeclaration("{\r\n    S7_Optimized := \"TRUE\";\r\n    S7_Safety := \"True\";\r\n}\r\nDATA_BLOCK Main_Safety_RTG1_DB : Main_Safety_RTG1\r\nEND_DATA_BLOCK\r\n");
+        Check(fdb.IsSafety, "2: regular F-DB is still safety");
+
+        SdDeclarationInfo standard = SimaticSdLogic.ParseDeclaration("{\n    S7_Optimized := \"TRUE\"\n}\nDATA_BLOCK \"DB_Config\"\nVERSION : 0.1\nSTRUCT\n  speed : Int := 5;\nEND_STRUCT;\nBEGIN\nEND_DATA_BLOCK\n");
+        Check(!standard.IsSafety && standard.Kind == "DB", "3: standard DB stays standard");
+        Check(!SimaticSdLogic.ParseDeclaration("{ S7_Safety := \"False\" }\n" + FbBody).IsSafety, "3: S7_Safety FALSE is standard");
+
+        Check(!SimaticSdLogic.ParseDeclaration("// { S7_Safety := \"True\" }\n" + FbBody).IsSafety, "4: safety pragma in a line comment is ignored");
+        Check(!SimaticSdLogic.ParseDeclaration("(* { S7_Safety := \"True\" } *)\n" + FbBody).IsSafety, "4: safety pragma in a (* *) comment is ignored");
+        Check(!SimaticSdLogic.ParseDeclaration("/* { S7_Safety := \"True\" }\n */\n" + FbBody).IsSafety, "4: safety pragma in a /* */ comment is ignored");
+
+        string literal = "{ S7_Safety := \"TRUE\" }\nDATA_BLOCK \"F_Text\"\nVERSION : 0.1\nSTRUCT\n  a : String := '(* not a comment';\n  b : String := 'it$'s // no comment';\n  c : String := '*) $$';\nEND_STRUCT;\nBEGIN\nEND_DATA_BLOCK\n";
+        Check(SimaticSdLogic.ParseDeclaration(literal).IsSafety, "5: comment markers in string literals open nothing");
+        Check(!SimaticSdLogic.ParseDeclaration("FUNCTION_BLOCK \"FB_(*Odd*)\"\nVAR\n  s : String := '{ S7_Safety := \"True\" }';\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n").IsSafety,
+            "5: a safety pragma inside a string literal and markers in a quoted name are text");
+
+        Check(SimaticSdLogic.ParseDeclaration("(* // *) { S7_Safety := \"True\" }\n" + FbBody).IsSafety, "6: // inside a block comment does not hide the next pragma");
+        Check(SimaticSdLogic.ParseDeclaration("/* (* */ { S7_Safety := \"True\" } // *)\n" + FbBody).IsSafety, "6: (* inside /* */ opens nothing");
+        Check(!SimaticSdLogic.ParseDeclaration("(* /* *) // { S7_Safety := \"True\" }\n" + FbBody).IsSafety, "6: line comment after a block comment still hides its text");
+        Check(SimaticSdLogic.ParseDeclaration("// (* line\nFUNCTION_BLOCK \"FB_A\"\n// *)\n{ S7_Safety := \"True\" }\nBEGIN\nEND_FUNCTION_BLOCK\n").IsSafety, "6: a safety pragma after the declaration counts as well");
+
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("{ S7_Safety := \"True\" }\n(* open\n" + FbBody), "7: unclosed block comment is refused", "cannot be classified");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("/* open\n" + FbBody), "7: unclosed /* comment is refused", "cannot be classified");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("FUNCTION_BLOCK \"FB_A\"\nVAR\n  s : String := 'open;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n"), "7: unclosed string literal is refused", "cannot be classified");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("{ S7_Safety := \"True }\n" + FbBody), "7: unclosed quoted pragma value is refused", "cannot be classified");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("{ S7_Safety := \"Maybe\" }\n" + FbBody), "7: S7_Safety without TRUE/FALSE is refused", "S7_Safety");
+        Throws<ArgumentException>(() => SimaticSdLogic.ParseDeclaration("{ S7_Safety := 'True' }\n" + FbBody), "7: single-quoted S7_Safety value is refused", "S7_Safety");
+
+        string original = "// (*\n{ S7_Safety := \"True\" }\n// *)\n" + FbBody;
+        string copy = string.Copy(original);
+        SimaticSdLogic.ParseDeclaration(copy);
+        Check(copy == original, "parsing does not change the document");
+        string masked = SimaticSdLogic.MaskCommentsAndStrings(original);
+        Check(masked.Length == original.Length && masked.Split('\n').Length == original.Split('\n').Length, "masking keeps offsets and lines");
+
+        // 8: safety and unclassifiable documents never reach the writing path (refused before the transaction check).
+        var registry = new ToolRegistry();
+        string safety = ImportSd(registry, "// (*\n{ S7_Safety := \"True\" }\n// *)\n" + FbBody, "false");
+        Check(safety.Contains("fail-safe") && !safety.Contains("transaction"), "8: hidden safety document is refused before the import path");
+        string unclear = ImportSd(registry, "(* open\n" + FbBody, "false");
+        Check(unclear.Contains("cannot be classified") && !unclear.Contains("transaction"), "8: unclassifiable document is refused before the import path");
+    }
+
+    private static string ImportSd(ToolRegistry registry, string declaration, string dryRunJson)
+    {
+        string json = "{\"s7dcl_content\":" + JsonSerializer.Serialize(declaration) + (dryRunJson == null ? "" : ",\"dry_run\":" + dryRunJson) + "}";
+        using (JsonDocument document = JsonDocument.Parse(json))
+        {
+            CallToolResult result = registry.Execute("tia_import_sd_block", document.RootElement.Clone());
+            Check(result.IsError, "offline tia_import_sd_block call reports an error (" + dryRunJson + ")");
+            return string.Join("\n", result.Content.Select(content => content.Text));
+        }
+    }
+
+    // Review finding: a mistyped dry_run fell back to false and could start a real import.
+    private static void TestSimaticSdDryRunValidation()
+    {
+        var registry = new ToolRegistry();
+        foreach (string invalid in new[] { "\"true\"", "\"false\"", "1", "0", "null", "[]", "{}" })
+        {
+            string text = ImportSd(registry, FbBody, invalid);
+            Check(text.Contains("dry_run must be a JSON boolean"), "dry_run " + invalid + " is a validation error naming dry_run and the type");
+            Check(!text.Contains("transaction") && !text.Contains("attach") && !text.Contains("connect"), "dry_run " + invalid + " stops before the import (no transaction or TIA access)");
+        }
+        // Offline the registry runs without a transaction, so a writing import is refused by the transaction check;
+        // a dry run passes it and only fails because no project is attached.
+        Check(ImportSd(registry, FbBody, null).Contains("No transaction is active"), "missing dry_run keeps the default false (writing path)");
+        Check(ImportSd(registry, FbBody, "false").Contains("No transaction is active"), "dry_run false takes the writing path");
+        string dry = ImportSd(registry, FbBody, "true");
+        Check(!dry.Contains("No transaction is active") && !dry.Contains("dry_run must"), "dry_run true works without a transaction");
+
+        Check(SimaticSdLogic.CheckWriteTransaction(true, false) == null, "dry run needs no transaction");
+        Check(SimaticSdLogic.CheckWriteTransaction(false, true) == null, "write inside a transaction is allowed");
+        Check(SimaticSdLogic.CheckWriteTransaction(false, false).Contains("useTransactions"), "write without a transaction is refused with the config hint");
+
+        ToolDefinition tool = new ToolRegistry().GetTools().Single(candidate => candidate.Name == "tia_import_sd_block");
+        Check(tool.InputSchema.Properties["dry_run"].Type == "boolean" && tool.InputSchema.Properties["dry_run"].Description.Contains("JSON boolean"), "schema documents the strict dry_run");
+        Check(tool.Description.Contains("only runs inside a TIA Portal project transaction"), "tool description states the transaction requirement");
+    }
+
+    private sealed class FakeScope : IProjectTransactionScope
+    {
+        public bool CanCommitValue = true;
+        public int Commits;
+        public int Disposals;
+        public bool FailDispose;
+        public bool CanCommit { get { return CanCommitValue; } }
+        public void CommitOnDispose() { Commits++; }
+        public void Dispose()
+        {
+            Disposals++;
+            if (FailDispose) throw new InvalidOperationException("dispose failed");
+        }
+    }
+
+    private static string RunCore(Func<IProjectTransactionScope> begin, Func<string> action, out ProjectTransactionOutcome outcome)
+    {
+        MethodInfo method = typeof(TiaManager).GetMethod("RunTransactionCore", BindingFlags.NonPublic | BindingFlags.Static).MakeGenericMethod(typeof(string));
+        Func<string, bool> shouldCommit = result => result != "error";
+        object[] arguments = { begin, action, shouldCommit, null };
+        try
+        {
+            string result = (string)method.Invoke(null, arguments);
+            outcome = (ProjectTransactionOutcome)arguments[3];
+            return result;
+        }
+        catch (TargetInvocationException error)
+        {
+            throw error.InnerException;
+        }
+    }
+
+    // Review finding: SIMATIC SD imports must be atomic: commit only after the import and its checks succeeded.
+    private static void TestProjectTransactionCore()
+    {
+        ProjectTransactionOutcome outcome;
+
+        var scope = new FakeScope();
+        bool inside = false;
+        string value = RunCore(() => scope, () => { inside = TiaManager.Instance.IsInProjectTransaction; return "ok"; }, out outcome);
+        Check(value == "ok" && outcome == ProjectTransactionOutcome.Committed && scope.Commits == 1 && scope.Disposals == 1, "1: successful import commits exactly once");
+        Check(inside && !TiaManager.Instance.IsInProjectTransaction, "1: the action sees the open transaction, afterwards it is closed");
+
+        scope = new FakeScope();
+        Throws<InvalidOperationException>(() => RunCore(() => scope, () => { throw new InvalidOperationException("import failed"); }, out outcome), "2: import error is rethrown", "import failed");
+        Check(scope.Commits == 0 && scope.Disposals == 1, "2: import error rolls back without commit");
+
+        scope = new FakeScope();
+        Throws<InvalidOperationException>(() => RunCore(() => scope, () => { string imported = "done"; throw new InvalidOperationException("not found after the import " + imported); }, out outcome),
+            "3: failing check after the import is rethrown", "not found after the import");
+        Check(scope.Commits == 0 && scope.Disposals == 1, "3: failing check after the import rolls back without commit");
+
+        scope = new FakeScope();
+        RunCore(() => scope, () => "error", out outcome);
+        Check(outcome == ProjectTransactionOutcome.RolledBackOnError && scope.Commits == 0, "error result rolls back");
+        scope = new FakeScope { CanCommitValue = false };
+        RunCore(() => scope, () => "ok", out outcome);
+        Check(outcome == ProjectTransactionOutcome.RolledBackAfterApiError && scope.Commits == 0, "refused commit rolls back");
+
+        bool ran = false;
+        Throws<ProjectTransactionStartException>(() => RunCore(() => { throw new InvalidOperationException("no transaction"); }, () => { ran = true; return "ok"; }, out outcome),
+            "6: failing transaction start is reported", "Nothing was changed");
+        Check(!ran, "6: no import runs when the transaction does not start");
+
+        scope = new FakeScope { FailDispose = true };
+        Throws<ProjectTransactionUncertainException>(() => RunCore(() => scope, () => { throw new InvalidOperationException("import failed"); }, out outcome),
+            "7: failing rollback is reported as unconfirmed", "rollback could not be confirmed");
+        try { RunCore(() => scope, () => { throw new InvalidOperationException("import failed"); }, out outcome); }
+        catch (ProjectTransactionUncertainException error) { Check(error.Message.Contains("import failed") && !error.Message.Contains("rolled back;"), "7: message keeps the cause and claims no rollback"); }
+
+        var outer = new FakeScope();
+        var inner = new FakeScope();
+        bool innerBegun = false;
+        ProjectTransactionOutcome innerOutcome = ProjectTransactionOutcome.NotUsed;
+        RunCore(() => outer, () =>
+        {
+            ProjectTransactionOutcome nested;
+            RunCore(() => { innerBegun = true; return inner; }, () => "ok", out nested);
+            innerOutcome = nested;
+            return "ok";
+        }, out outcome);
+        Check(!innerBegun && innerOutcome == ProjectTransactionOutcome.JoinedOuter, "8: nested call joins the open transaction");
+        Check(outer.Commits == 1 && inner.Commits == 0 && inner.Disposals == 0, "8: only the outer call commits");
+
+        // 4/5: with transactions switched off (or no project) the write is refused, the dry run is not (see dry_run checks).
+        bool previous = TiaManager.Instance.UseProjectTransactions;
+        TiaManager.Instance.UseProjectTransactions = false;
+        try
+        {
+            var registry = new ToolRegistry();
+            Check(ImportSd(registry, FbBody, "false").Contains("No transaction is active"), "4: useTransactions false refuses the writing import");
+            Check(!ImportSd(registry, FbBody, "true").Contains("No transaction is active"), "5: useTransactions false still allows the dry run");
+        }
+        finally
+        {
+            TiaManager.Instance.UseProjectTransactions = previous;
+        }
     }
 }

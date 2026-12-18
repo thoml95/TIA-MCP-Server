@@ -236,8 +236,15 @@ namespace TiaOpennessMcp.Tia
             string? inactiveCultures,
             string? sourceFile)
         {
+            // Checks that need no project come first: an unclassifiable or fail-safe document and a write without a
+            // transaction are refused before TIA Portal is touched.
             SdDeclarationInfo info = SimaticSdLogic.ParseDeclaration(declaration);
+            if (info.IsSafety)
+                throw new InvalidOperationException(SimaticSdLogic.CheckImportAllowed(info, allowOb, false, null, null, null) + " Nothing was imported.");
             string cultures = SimaticSdLogic.NormalizeInactiveCultures(inactiveCultures);
+            string? transactionError = SimaticSdLogic.CheckWriteTransaction(dryRun, IsInProjectTransaction);
+            if (transactionError != null)
+                throw new InvalidOperationException(transactionError);
             var plc = FindPlc(plcName);
             bool isType = info.Kind == "UDT";
             var result = new SdImportResult
@@ -331,6 +338,11 @@ namespace TiaOpennessMcp.Tia
                     : $"Dry run: '{info.Name}' ({info.Kind}) would be created in folder '{result.Folder}'.";
                 return result;
             }
+
+            // Checked again right before the first change (the dry run has returned above).
+            transactionError = SimaticSdLogic.CheckWriteTransaction(false, IsInProjectTransaction);
+            if (transactionError != null)
+                throw new InvalidOperationException(transactionError);
 
             ImportDocumentOptions options = exists ? ImportDocumentOptions.Override : ImportDocumentOptions.None;
             if (cultures == "skip") options |= ImportDocumentOptions.SkipInactiveCultures;
