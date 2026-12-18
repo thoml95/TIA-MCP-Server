@@ -95,120 +95,141 @@ namespace TiaOpennessMcp.Tia
             messages.Count == 0 ? "" : " TIA Portal: " + string.Join(" | ", messages.Take(10));
 
         /// <summary>
-        /// Exports a block or type as SIMATIC SD into the export tree (targetBase is the full path without extension).
-        /// Each document is copied only when its content differs. Returns (extension, changed) per written document.
+        /// Exports a block or type as SIMATIC SD and returns the document contents: the declaration (.s7dcl), the
+        /// resources (.s7res, null when the object has no multilingual texts) and the TIA Portal messages.
+        /// ProjectExportBook.RecordSd writes them into the export tree.
         /// </summary>
-        private List<(string Extension, bool Changed, List<string> Messages)> ExportSdToTree(PlcBlock? block, PlcType? type, string targetBase)
+        private (string Declaration, string? Resources, List<string> Messages) ReadSdDocuments(PlcBlock? block, PlcType? type)
         {
             string tempDir = Path.Combine(Path.GetTempPath(), "tia_mcp_sd_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
             try
             {
                 Dictionary<string, string> files = RunSdExport(block, type, new DirectoryInfo(tempDir), "export", out SimaticSdExport result);
-                if (!files.ContainsKey(SdDeclarationExtension))
+                if (!files.TryGetValue(SdDeclarationExtension, out string? declaration))
                     throw new InvalidOperationException("SIMATIC SD export wrote no .s7dcl file." + FormatSdMessages(result.Messages));
-                var documents = new List<KeyValuePair<string, string>>();
-                var extensions = new List<string>();
-                foreach (string extension in new[] { SdDeclarationExtension, SdResourceExtension })
-                {
-                    if (!files.TryGetValue(extension, out string? source)) continue;
-                    documents.Add(new KeyValuePair<string, string>(targetBase + extension, File.ReadAllText(source)));
-                    extensions.Add(extension);
-                }
-                // The .s7dcl and .s7res of one object are written as a pair: either both are updated or neither.
-                List<bool> changed = WriteSdDocumentsAtomically(documents, null);
-                var written = new List<(string, bool, List<string>)>();
-                for (int i = 0; i < extensions.Count; i++) written.Add((extensions[i], changed[i], result.Messages));
-                return written;
+                string? resources = files.TryGetValue(SdResourceExtension, out string? resourcePath) ? File.ReadAllText(resourcePath) : null;
+                return (File.ReadAllText(declaration), resources, result.Messages);
             }
             finally
             {
                 try { Directory.Delete(tempDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }
+
+        private sealed class SdPendingFile
+        {
+            public string Target = "";
+            public string? Content;           // null: delete the target
+            public string? Temp;
+            public string? Backup;            // own copy of the previous target, ReadOnly cleared
+            public FileAttributes Attributes; // attributes of the previous target
+            public bool KeepBackup;
+        }
+
         /// <summary>
-        /// Writes the documents of one SIMATIC SD object (target path, content) as one unit and returns per document
-        /// whether its content changed. Unchanged documents are not touched. All new contents are first written to
-        /// temporary files next to their targets and every existing target is backed up; when replacing a target fails,
-        /// the targets already replaced are restored from their backups, targets this call created are deleted, and the
-        /// original error is rethrown. When the restore fails too, an IOException names the affected paths and the
-        /// backups are kept. replace(tempPath, targetPath) moves a temp file onto its target (null: File.Replace/File.Move).
+        /// Writes the documents of one SIMATIC SD object (target path, content) and deletes the given files as one unit,
+        /// and returns per document whether its content changed. Unchanged documents are not touched; deletions of
+        /// missing files are skipped. New contents are first written to temporary files next to their targets and every
+        /// existing target (also each file to delete) is copied to an own backup whose ReadOnly flag is cleared. When a
+        /// replace or delete fails, the targets already changed are restored byte-identical with their original
+        /// attributes, targets this call created are deleted, the own temporary files and backups are removed and the
+        /// original error is rethrown. When the restore fails too, an IOException names the original error, the affected
+        /// paths and the backups, which are kept. replace(tempPath, targetPath) moves a temp file onto its target
+        /// (null: File.Replace/File.Move); delete(path) removes a file (null: File.Delete).
         /// </summary>
-        internal static List<bool> WriteSdDocumentsAtomically(IReadOnlyList<KeyValuePair<string, string>> documents, Action<string, string>? replace)
+        internal static List<bool> WriteSdDocumentsAtomically(IReadOnlyList<KeyValuePair<string, string>> documents, IReadOnlyList<string>? deletions,
+            Action<string, string>? replace, Action<string>? delete)
         {
             replace ??= ReplaceSdDocument;
+            delete ??= File.Delete;
             var encoding = new UTF8Encoding(false);
             var changed = new List<bool>();
-            var pending = new List<(string Target, string Temp, string? Backup)>();
+            var pending = new List<SdPendingFile>();
             foreach (KeyValuePair<string, string> document in documents)
             {
-                string target = document.Key;
-                bool isChanged = !(File.Exists(target) && File.ReadAllText(target) == document.Value);
+                bool isChanged = !(File.Exists(document.Key) && File.ReadAllText(document.Key) == document.Value);
                 changed.Add(isChanged);
-                if (isChanged) pending.Add((target, "", null));
+                if (isChanged) pending.Add(new SdPendingFile { Target = document.Key, Content = document.Value });
             }
+            foreach (string path in deletions ?? Array.Empty<string>())
+                if (File.Exists(path)) pending.Add(new SdPendingFile { Target = path });
             if (pending.Count == 0) return changed;
 
             string token = Guid.NewGuid().ToString("N").Substring(0, 8);
-            var replaced = new List<int>();
+            var done = new List<SdPendingFile>();
             try
             {
                 // Prepare everything before the first target changes.
-                for (int i = 0; i < pending.Count; i++)
+                foreach (SdPendingFile entry in pending)
                 {
-                    string target = pending[i].Target;
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    string temp = target + ".tmp-" + token;
-                    File.WriteAllText(temp, documents.First(d => d.Key == target).Value, encoding);
-                    pending[i] = (target, temp, pending[i].Backup);
-                    if (File.Exists(target))
+                    Directory.CreateDirectory(Path.GetDirectoryName(entry.Target)!);
+                    if (entry.Content != null)
                     {
-                        string backup = target + ".bak-" + token;
-                        File.Copy(target, backup, true);
-                        pending[i] = (target, temp, backup);
+                        entry.Temp = entry.Target + ".tmp-" + token;
+                        File.WriteAllText(entry.Temp, entry.Content, encoding);
+                    }
+                    if (File.Exists(entry.Target))
+                    {
+                        entry.Attributes = File.GetAttributes(entry.Target);
+                        string backup = entry.Target + ".bak-" + token;
+                        File.Copy(entry.Target, backup, false);
+                        entry.Backup = backup;
+                        // File.Copy keeps ReadOnly: only this own backup is made deletable, never the original.
+                        File.SetAttributes(backup, FileAttributes.Normal);
                     }
                 }
-                for (int i = 0; i < pending.Count; i++)
+                foreach (SdPendingFile entry in pending)
                 {
-                    replace(pending[i].Temp, pending[i].Target);
-                    replaced.Add(i);
+                    if (entry.Content == null) delete(entry.Target);
+                    else replace(entry.Temp!, entry.Target);
+                    done.Add(entry);
                 }
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
                 var restoreFailures = new List<string>();
-                foreach (int i in replaced)
+                for (int i = done.Count - 1; i >= 0; i--)
                 {
-                    var entry = pending[i];
+                    SdPendingFile entry = done[i];
                     try
                     {
-                        if (entry.Backup != null) File.Copy(entry.Backup, entry.Target, true);
+                        if (entry.Backup != null)
+                        {
+                            // The target holds the content this call wrote (or is gone): put the original back.
+                            if (File.Exists(entry.Target)) File.SetAttributes(entry.Target, FileAttributes.Normal);
+                            File.Copy(entry.Backup, entry.Target, true);
+                            File.SetAttributes(entry.Target, entry.Attributes);
+                        }
                         else if (File.Exists(entry.Target)) File.Delete(entry.Target);
                     }
                     catch (Exception restoreError) when (restoreError is IOException || restoreError is UnauthorizedAccessException)
                     {
+                        entry.KeepBackup = entry.Backup != null;
                         restoreFailures.Add(entry.Backup != null
                             ? $"'{entry.Target}' could not be restored ({restoreError.Message}); the previous content is kept in '{entry.Backup}'"
                             : $"'{entry.Target}' was created by this export and could not be removed ({restoreError.Message})");
                     }
                 }
-                foreach (var entry in pending)
-                {
-                    TryDeleteFile(entry.Temp);
-                    if (entry.Backup != null && !restoreFailures.Any(f => f.Contains("'" + entry.Backup + "'"))) TryDeleteFile(entry.Backup);
-                }
+                RemoveOwnSdFiles(pending);
                 if (restoreFailures.Count > 0)
                     throw new IOException("Writing the SIMATIC SD documents failed: " + error.Message +
                         " Restoring the previous files failed as well, so the pair may be inconsistent: " + string.Join("; ", restoreFailures) + ".", error);
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
                 throw;
             }
-            foreach (var entry in pending)
+            RemoveOwnSdFiles(pending);
+            return changed;
+        }
+
+        /// <summary>Deletes the temporary files and backups created by WriteSdDocumentsAtomically, by exact path, never by pattern.</summary>
+        private static void RemoveOwnSdFiles(IEnumerable<SdPendingFile> pending)
+        {
+            foreach (SdPendingFile entry in pending)
             {
                 TryDeleteFile(entry.Temp);
-                if (entry.Backup != null) TryDeleteFile(entry.Backup);
+                if (!entry.KeepBackup) TryDeleteFile(entry.Backup);
             }
-            return changed;
         }
 
         private static void ReplaceSdDocument(string temp, string target)
@@ -217,7 +238,7 @@ namespace TiaOpennessMcp.Tia
             else File.Move(temp, target);
         }
 
-        private static void TryDeleteFile(string path)
+        private static void TryDeleteFile(string? path)
         {
             if (string.IsNullOrEmpty(path)) return;
             try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
