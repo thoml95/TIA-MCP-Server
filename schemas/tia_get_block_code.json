@@ -30,7 +30,7 @@
       },
       "with_dependencies": {
         "type": "boolean",
-        "description": "Generate the source together with the blocks and types it depends on (default false). Such output holds several blocks and cannot be passed to tia_import_scl_block.",
+        "description": "Generate the source together with the blocks and types it depends on (default false). Such output holds several blocks and cannot be passed to tia_import_scl_block. Only for format \u0027auto\u0027/\u0027source\u0027: with format \u0027sd\u0027 the call is rejected, because SIMATIC SD exports one object per call.",
         "default": false
       }
     },

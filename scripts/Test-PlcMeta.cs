@@ -105,6 +105,8 @@ internal static class PlcMetaTests
         BlockCodeFormatChecks();
         CompileChecks();
         RegistryChecks();
+        SdPairWriteChecks();
+        SdDependencyChecks();
     }
 
     private static void ObAttributeChecks()
@@ -374,6 +376,141 @@ internal static class PlcMetaTests
         {
             CallToolResult result = registry.Execute("tia_set_block_attribute", args.RootElement.Clone());
             Check(result.IsError && result.Content[0].Text.Contains("value must be an integer"), "fractional value is rejected");
+        }
+    }
+    // tia_export_project_files block_format sd: the .s7dcl and .s7res of one object are written as a pair.
+    private static void SdPairWriteChecks()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "tia-sd-pair-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string dcl = Path.Combine(dir, "FB_Pump.s7dcl");
+            string res = Path.Combine(dir, "FB_Pump.s7res");
+            byte[] oldDcl = new byte[] { 0xEF, 0xBB, 0xBF, (byte)'o', (byte)'l', (byte)'d', 13, 10 };
+            byte[] oldRes = System.Text.Encoding.UTF8.GetBytes("en-US:\n  old: x\n");
+
+            // 1. Both exist, both change, the second replace fails: both originals stay byte-identical.
+            File.WriteAllBytes(dcl, oldDcl);
+            File.WriteAllBytes(res, oldRes);
+            int calls = 0;
+            Action<string, string> failSecond = (temp, target) =>
+            {
+                calls++;
+                if (calls == 2) throw new UnauthorizedAccessException("simulated read-only " + target);
+                RealReplace(temp, target);
+            };
+            Throws<UnauthorizedAccessException>(() => WriteSd(Docs(dcl, "new dcl", res, "new res"), failSecond), "second replace error is rethrown");
+            Check(calls == 2, "first replace ran before the failure");
+            Check(File.ReadAllBytes(dcl).SequenceEqual(oldDcl), "declaration restored byte-identical");
+            Check(File.ReadAllBytes(res).SequenceEqual(oldRes), "resources untouched byte-identical");
+            Check(Directory.GetFiles(dir).Length == 2, "no temp or backup files left after rollback");
+
+            // 2. The first target is missing, the second replace fails: the new first file is removed again.
+            File.Delete(dcl);
+            calls = 0;
+            Throws<UnauthorizedAccessException>(() => WriteSd(Docs(dcl, "new dcl", res, "new res"), failSecond), "error with a new first file");
+            Check(!File.Exists(dcl), "declaration created by the failed attempt is removed");
+            Check(File.ReadAllBytes(res).SequenceEqual(oldRes), "resources keep their previous state");
+            Check(Directory.GetFiles(dir).Length == 1, "no temp files left when the first file was new");
+
+            // 3. Restore fails too: the error names the path and the backup is kept.
+            File.WriteAllBytes(dcl, oldDcl);
+            calls = 0;
+            Action<string, string> lockFirst = (temp, target) =>
+            {
+                calls++;
+                if (calls == 2) throw new IOException("simulated sharing violation");
+                RealReplace(temp, target);
+                File.SetAttributes(target, FileAttributes.ReadOnly);
+            };
+            try
+            {
+                WriteSd(Docs(dcl, "new dcl", res, "new res"), lockFirst);
+                Check(false, "restore failure must throw");
+            }
+            catch (IOException error)
+            {
+                Check(error.Message.Contains("simulated sharing violation") && error.Message.Contains(dcl) && error.Message.Contains(".bak-"), "restore failure names the original error, the path and the backup");
+                string[] backups = Directory.GetFiles(dir, "FB_Pump.s7dcl.bak-*");
+                Check(backups.Length == 1 && File.ReadAllBytes(backups[0]).SequenceEqual(oldDcl), "backup needed for the restore is kept");
+                foreach (string backup in backups) File.Delete(backup);
+            }
+            File.SetAttributes(dcl, FileAttributes.Normal);
+            Check(Directory.GetFiles(dir, "*.tmp-*").Length == 0, "temp files removed after a failed restore");
+
+            // 4. Both writes succeed: new contents, both changed, no temp files.
+            File.WriteAllBytes(dcl, oldDcl);
+            List<bool> changed = WriteSd(Docs(dcl, "new dcl", res, "new res"), null);
+            Check(changed.Count == 2 && changed[0] && changed[1], "both documents count as changed");
+            Check(File.ReadAllText(dcl) == "new dcl" && File.ReadAllText(res) == "new res", "both new contents written");
+            Check(!File.ReadAllBytes(dcl).Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF }), "written without BOM");
+            Check(Directory.GetFiles(dir).Length == 2, "no temp or backup files after success");
+
+            // 5. Identical contents again: nothing changed, nothing replaced.
+            calls = 0;
+            Action<string, string> count = (temp, target) => { calls++; RealReplace(temp, target); };
+            DateTime stamp = File.GetLastWriteTimeUtc(dcl);
+            changed = WriteSd(Docs(dcl, "new dcl", res, "new res"), count);
+            Check(changed.Count == 2 && !changed[0] && !changed[1] && calls == 0, "identical re-export counts both as unchanged");
+            Check(File.GetLastWriteTimeUtc(dcl) == stamp, "unchanged file is not rewritten");
+
+            // Only the changed document of a pair is replaced.
+            changed = WriteSd(Docs(dcl, "new dcl", res, "newer res"), count);
+            Check(!changed[0] && changed[1] && calls == 1 && File.ReadAllText(res) == "newer res", "only the changed document is replaced");
+        }
+        finally
+        {
+            foreach (string file in Directory.GetFiles(dir)) File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(dir, true);
+        }
+    }
+
+    private static List<KeyValuePair<string, string>> Docs(string dcl, string dclContent, string res, string resContent)
+    {
+        return new List<KeyValuePair<string, string>>
+        {
+            new KeyValuePair<string, string>(dcl, dclContent),
+            new KeyValuePair<string, string>(res, resContent)
+        };
+    }
+
+    private static List<bool> WriteSd(List<KeyValuePair<string, string>> documents, Action<string, string> replace)
+    {
+        return (List<bool>)Invoke("WriteSdDocumentsAtomically", documents, replace);
+    }
+
+    private static void RealReplace(string temp, string target)
+    {
+        if (File.Exists(target)) File.Replace(temp, target, null);
+        else File.Move(temp, target);
+    }
+
+    // tia_get_block_code: with_dependencies cannot be honoured by SIMATIC SD and is rejected, not dropped.
+    private static void SdDependencyChecks()
+    {
+        Check(Invoke("SimaticSdDependencyError", "sd", true) != null, "sd with dependencies is rejected");
+        Check(Invoke("SimaticSdDependencyError", "S7DCL", true) != null, "sd alias with dependencies is rejected");
+        Check(Invoke("SimaticSdDependencyError", "sd", false) == null, "sd without dependencies is allowed");
+        Check(Invoke("SimaticSdDependencyError", "source", true) == null, "source with dependencies is allowed");
+        Check(Invoke("SimaticSdDependencyError", (string)null, true) == null, "auto with dependencies is allowed");
+
+        var registry = new ToolRegistry();
+        ToolDefinition code = registry.GetTools().Single(tool => tool.Name == "tia_get_block_code");
+        Check(false.Equals(code.InputSchema.Properties["with_dependencies"].Default), "with_dependencies default stays false");
+        Check(code.InputSchema.Properties["with_dependencies"].Description.Contains("'sd'"), "schema documents the sd restriction");
+        Check(Execute(registry, "{\"block_name\":\"FB_Pump\",\"format\":\"sd\",\"with_dependencies\":true}").Contains("with_dependencies is not supported with format 'sd'"), "handler rejects sd with dependencies");
+        Check(!Execute(registry, "{\"block_name\":\"FB_Pump\",\"format\":\"sd\",\"with_dependencies\":false}").Contains("with_dependencies"), "sd without dependencies passes validation");
+        Check(!Execute(registry, "{\"block_name\":\"FB_Pump\",\"format\":\"sd\"}").Contains("with_dependencies"), "sd with the default passes validation");
+        Check(!Execute(registry, "{\"block_name\":\"FB_Pump\",\"format\":\"source\",\"with_dependencies\":true}").Contains("with_dependencies"), "source with dependencies passes validation");
+    }
+
+    private static string Execute(ToolRegistry registry, string json)
+    {
+        using (JsonDocument args = JsonDocument.Parse(json))
+        {
+            CallToolResult result = registry.Execute("tia_get_block_code", args.RootElement.Clone());
+            return result.Content[0].Text;
         }
     }
 }
