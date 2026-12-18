@@ -242,20 +242,20 @@ namespace TiaOpennessMcp.Tia
                 IEngineeringObject? imported = null;
                 try
                 {
-                if (isType)
-                {
-                    DocumentImportResultForTypes typeResult = typeTarget!.ImportFromDocuments(new DirectoryInfo(tempDir), baseName, options);
-                    state = typeResult.State;
-                    messages = typeResult.Messages;
-                    imported = typeResult.ImportedPlcTypes?.Cast<PlcType>().FirstOrDefault(t => string.Equals(t.Name, info.Name, StringComparison.OrdinalIgnoreCase));
-                }
-                else
-                {
-                    DocumentImportResultForBlocks blockResult = blockTarget!.ImportFromDocuments(new DirectoryInfo(tempDir), baseName, options);
-                    state = blockResult.State;
-                    messages = blockResult.Messages;
-                    imported = blockResult.ImportedPlcBlocks?.Cast<PlcBlock>().FirstOrDefault(b => string.Equals(b.Name, info.Name, StringComparison.OrdinalIgnoreCase));
-                }
+                    if (isType)
+                    {
+                        DocumentImportResultForTypes typeResult = typeTarget!.ImportFromDocuments(new DirectoryInfo(tempDir), baseName, options);
+                        state = typeResult.State;
+                        messages = typeResult.Messages;
+                        imported = typeResult.ImportedPlcTypes?.Cast<PlcType>().FirstOrDefault(t => string.Equals(t.Name, info.Name, StringComparison.OrdinalIgnoreCase));
+                    }
+                    else
+                    {
+                        DocumentImportResultForBlocks blockResult = blockTarget!.ImportFromDocuments(new DirectoryInfo(tempDir), baseName, options);
+                        state = blockResult.State;
+                        messages = blockResult.Messages;
+                        imported = blockResult.ImportedPlcBlocks?.Cast<PlcBlock>().FirstOrDefault(b => string.Equals(b.Name, info.Name, StringComparison.OrdinalIgnoreCase));
+                    }
                 }
                 catch (EngineeringException ex) when (cultures == "fail" && ex.Message.IndexOf("culture", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
