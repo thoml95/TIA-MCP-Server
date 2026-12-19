@@ -2401,7 +2401,8 @@ been run against a live TIA Portal.
 
 Downloads ("Load to device") go through the Openness `DownloadProvider` of the CPU device item. TIA Portal must be
 attached with the project open. These tools change a running controller only when `plc_download` is called with
-`confirm: true`.
+`confirm: true`, or when `plc_go_offline` is called with `confirm: true` while the CPU is in HOLD (a breakpoint test),
+which puts it into STOP.
 
 ### `plc_list_download_targets`
 - **Description:** Read-only. Lists the connection paths TIA Portal offers for one PLC, as in the *Extended download*
