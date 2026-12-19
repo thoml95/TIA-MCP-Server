@@ -5,12 +5,12 @@
 [![Protocol](https://img.shields.io/badge/MCP-2024--11--05-blue.svg)](https://modelcontextprotocol.io)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.8%20x64-512BD4.svg)](https://dotnet.microsoft.com)
 [![Version](https://img.shields.io/badge/Version-v3.0.1-blue.svg)](#version-history--bug-fixes)
-[![Tools](https://img.shields.io/badge/Tools-190%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-190-tools)
+[![Tools](https://img.shields.io/badge/Tools-191%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-191-tools)
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
 A high-performance, persistent **Model Context Protocol (MCP)** server providing AI coding agents (such as **Google Antigravity**, **Claude Desktop**, **Cursor**, and **VS Code**) with direct programmatic control over **Siemens TIA Portal V21** and **S7-PLCSIM Advanced V8.0**.
 
-Equipped with **190 specialized industrial automation tools**, this server bridges generative AI with deterministic industrial hardware and software—enabling automated PLC logic authoring, model-based architecture ingestion (Draw.io / PlantUML / Mermaid), automated design-to-HMI pipelines (Figma to WinCC Unified), live simulation memory I/O, and automated Hardware-in-the-Loop (HIL) sequence verification with telemetry report generation.
+Equipped with **191 specialized industrial automation tools**, this server bridges generative AI with deterministic industrial hardware and software—enabling automated PLC logic authoring, model-based architecture ingestion (Draw.io / PlantUML / Mermaid), automated design-to-HMI pipelines (Figma to WinCC Unified), live simulation memory I/O, and automated Hardware-in-the-Loop (HIL) sequence verification with telemetry report generation.
 
 ---
 
@@ -69,7 +69,7 @@ flowchart TD
     subgraph SERVER["⚡ TiaOpennessMcp Server (Persistent Daemon)"]
         TransportStdio["MCP stdio Handler<br/>Framing & JSON-RPC"]
         TransportHttp["HTTP / SSE Engine<br/>Port 5001"]
-        ToolRegistry["Tool Registry<br/>190 Industrial Automation Tools"]
+        ToolRegistry["Tool Registry<br/>191 Industrial Automation Tools"]
         TiaMgr["TiaManager (Singleton)<br/>Openness COM Bridge"]
         PlcSimMgr["PlcSimManager (Singleton)<br/>PLCSIM API V8.0 Bridge"]
     end
@@ -426,7 +426,7 @@ stateDiagram-v2
 
 ---
 
-## Complete Tools Reference Dictionary (190 Tools)
+## Complete Tools Reference Dictionary (191 Tools)
 
 | # | Tool Name | Category | Primary Parameters | Description |
 |:---:|:---|:---:|:---|:---|
@@ -445,6 +445,7 @@ stateDiagram-v2
 | 13 | `tia_get_block_code` | PLC Logic | `block_name`, `plc_name`, `format`, `include_xml`, `with_dependencies` | Generated source text for SCL/STL/DB blocks and UDTs, or SIMATIC SD with `format: "sd"`; SimaticML for other languages or with `format: "xml"`. |
 | 14 | `tia_import_block` | PLC Logic | `xml_content` or `file_path`, `plc_name`, `overwrite` | Import or update block logic via SimaticML XML; warns about suspicious OB cycle settings. |
 | 14a | `tia_import_scl_block` | PLC Logic | `scl_code` or `file_path`, `plc_name`, `folder`, `backup`, `compile_after_import`, `open_after_import` | Import a complete SCL block; replacement uses backup/delete/reimport with restore on import failure. |
+| 14b | `tia_import_sd_block` | PLC Logic | `s7dcl_content` or `file_path`, `s7res_content`, `plc_name`, `folder`, `allow_ob`, `inactive_cultures`, `dry_run` | Import or replace one block or UDT from SIMATIC SD (`.s7dcl`/`.s7res`) in a project transaction; refuses fail-safe and know-how protected objects and, without `allow_ob`, OBs. |
 | 15 | `tia_delete_block` | PLC Logic | `block_name`, `plc_name` | Delete a PLC program block; points to `tia_delete_plc_type` for a UDT name. |
 | 16 | `tia_list_plc_types` | Data Types | `plc_name` | List all User Data Types (UDTs). |
 | 17 | `tia_get_plc_type` | Data Types | `type_name`, `plc_name` | Export UDT definition as SimaticML XML. |
@@ -818,7 +819,7 @@ Open or create your Antigravity MCP configuration file at:
 *(Replace `C:\\path\\to\\TIA-MCP-Server\\release` with your actual absolute path using escaped backslashes `\\`)*.
 
 #### B. Tool Schema Registration (Lazy Loading)
-To enable Antigravity to lazy-load all 190 tools on demand, copy the JSON schemas from the repository's `schemas/` folder into your Antigravity MCP directory:
+To enable Antigravity to lazy-load all 191 tools on demand, copy the JSON schemas from the repository's `schemas/` folder into your Antigravity MCP directory:
 ```powershell
 New-Item -ItemType Directory -Path "$env:USERPROFILE\.gemini\antigravity\mcp\tia-portal-v21" -Force
 Copy-Item -Path ".\schemas\*.json" -Destination "$env:USERPROFILE\.gemini\antigravity\mcp\tia-portal-v21\" -Force
@@ -866,7 +867,7 @@ Launch Claude Code and check registered tools:
 claude
 > /mcp
 ```
-All 190 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appear in the active MCP tools list. You can immediately ask:
+All 191 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appear in the active MCP tools list. You can immediately ask:
 > *"Inspect the device tree of the active PLC and compile the software."*
 
 ---
@@ -884,7 +885,7 @@ All 190 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appe
   }
 }
 ```
-Restart Claude Desktop. The hammer icon (🛠️) in the input bar will display all 190 tools.
+Restart Claude Desktop. The hammer icon (🛠️) in the input bar will display all 191 tools.
 
 ---
 
@@ -954,7 +955,7 @@ Options:
   --pid <pid>                            Attach to specific TIA Portal process ID
   --config <path>, -c <path>             Load specific config.json file
   --test                                 Execute rapid TIA Portal connectivity test
-  --export-schemas [dir]                 Export all 190 MCP tool JSON schemas
+  --export-schemas [dir]                 Export all 191 MCP tool JSON schemas
   --render-hmi INPUT --output OUTPUT     Offline PNG/overlay/layout JSON rendering
     [--screen GROUP/NAME] [--language en-US] [--scale 2]
   --register-whitelist                   Register SHA-256 hash in Siemens AllowList
@@ -982,10 +983,13 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 * SIMATIC SD (read only): `tia_get_block_code` has `format: "sd"`. It returns the `.s7dcl` document in `Source` (`SourceFileExtension` `.s7dcl`) and the `.s7res` YAML with multilingual comments in the new `SdResources` field. It uses `PlcBlock.ExportAsDocuments` and `PlcType.ExportAsDocuments` (TIA Portal V21) and works for LAD, FBD, SCL, mixed-language blocks, DBs and UDTs. STL and GRAPH are rejected with a hint to use `source` or `xml`, and so are know-how protected objects. `auto` is unchanged.
 * `tia_export_project_files` has a new `block_format` parameter: `simaticml` (default, unchanged), `sd` or `both`. With `sd`, blocks and UDTs are written as `<name>.s7dcl` (and `<name>.s7res` when there are multilingual comments). STL and GRAPH blocks keep their `.xml` and are listed in the new `Warnings` field.
 * `tia_export_project_files` with SIMATIC SD writes the `.s7dcl` and `.s7res` of one object as a pair: if replacing the second file fails, the first is restored from a backup, so a declaration never stands next to old comments, and the export counters only count completed pairs.
+* `tia_import_sd_block` review fixes: the open project transaction is bound to the project it was opened on, and project switches (`tia_connect`, `tia_open_project`, …) wait for a running transaction call. A failed nested call can no longer be committed by the outer call, also when its commit check throws; a project switch from inside a transaction is refused and rolls it back. An existing PLC data type is classified from its own SIMATIC SD declaration: a fail-safe type, or one whose status cannot be established, is not replaced. A replaced object must be reported by TIA Portal as imported. `dry_run` is decided before the dispatcher asks for a transaction, so previews need no exclusive access; invalid values fail before any transaction. `S7_Safety` only counts as an attribute name inside `{ ... }`, so a block named `"S7_Safety"` or an author `S7_Safety` is no longer refused. After the import the object, its `IsConsistent` state and (for blocks) its number must be readable, otherwise the import is rolled back; a collision check that cannot run is reported as such.
 * `tia_export_project_files` with SIMATIC SD: when an object loses its last comment, its previous `.s7res` is deleted together with the new `.s7dcl` (only with `remove_stale` and when the previous manifest lists it). A failed delete restores both files, is reported in `Errors` and keeps the manifest entries; a stale file that cannot be deleted no longer aborts the export. Backups of read-only files no longer stay behind after a restore. The STL/GRAPH fallback warning is only added once the `.xml` was written. Failed exports keep their previous files even when Openness fails before writing anything, a case-only rename no longer deletes the new files, and a malformed, unreadable or read-only `tia-export.json` is reported instead of aborting the export (the manifest is replaced through a temporary file). Only canonical manifest paths are managed (an 8.3 short-name segment such as `PRODUC~1` is neither managed nor written), nothing is written or deleted through a junction or symbolic link, the manifest is decoded strictly, a trailing separator in `output_directory` no longer hides previous entries, and exports are serialized.
 * `tia_get_block_code` rejects `format: "sd"` together with `with_dependencies: true` instead of silently returning only the requested block: SIMATIC SD exports one object per call.
-* SIMATIC SD is not lossless (OB type and number, IEC check, alarms, supervisions and some block attributes are not part of it), so SimaticML stays the default for restorable exports, and no tool imports SIMATIC SD yet.
-* TIA Portal V21 / V21.1: the SIMATIC SD calls (`ExportAsDocuments`, available since V20) are in the V21 Openness API that V21.1 also uses, so the same build runs on both. Tested live on V21.0 only. V21.1 writes richer `.s7dcl` files (an `S7_MLC`/`S7_Comment` pragma pair per comment, reference-language comments in the `.s7dcl`), so the first SD export after upgrading to V21.1 changes every file once.
+* SIMATIC SD is not lossless (OB type and number, IEC check, alarms, supervisions and some block attributes are not part of it), so SimaticML stays the default for restorable exports.
+* New tool `tia_import_sd_block` (191 tools): import or replace one block (OB, FB, FC, DB) or UDT from a SIMATIC SD `.s7dcl` document and its optional `.s7res` (inline or as a `.s7dcl` file, with the `.s7res` next to it). It uses `PlcBlockComposition.ImportFromDocuments` / `PlcTypeComposition.ImportFromDocuments` with `Override` for an existing object, which stays in its folder, and runs in a project transaction, so a failed import changes nothing. Fail-safe objects (`S7_Safety` pragma or an existing F-block), know-how protected objects and a kind mismatch are refused. OBs are refused unless `allow_ob: true`, because TIA Portal imports them as program cycle OBs with an automatic number. `dry_run` checks without changes, `inactive_cultures` maps to `SkipInactiveCultures` / `ActivateInactiveCultures`. The tool does not compile; `IsConsistent` in the result says when `tia_compile` is needed.
+* `tia_import_sd_block` hardening: a context-aware scanner replaces the regex comment stripping, so line comments such as `// (*` and `// *)` can no longer hide an `S7_Safety` pragma; unclosed comments or literals and `S7_Safety` values other than `TRUE`/`FALSE` are refused as unclassifiable. `dry_run` must be a JSON boolean (`"true"`, `1`, `null` and the like are rejected instead of meaning `false`). A writing import needs an active project transaction and is refused with `"useTransactions": false`; a rollback that TIA Portal cannot confirm is reported as such.
+* TIA Portal V21 / V21.1: the SIMATIC SD calls (`ExportAsDocuments` and `ImportFromDocuments`, available since V20) are in the V21 Openness API that V21.1 also uses, so the same build runs on both. Tested live on V21.0 only. V21.1 writes richer `.s7dcl` files (an `S7_MLC`/`S7_Comment` pragma pair per comment, reference-language comments in the `.s7dcl`), so the first SD export after upgrading to V21.1 changes every file once.
 
 ### [v3.0.1] - 2026-12-17
 * `tia_get_tags` and `tia_get_plc_tag_info` read multilingual tag comments in the project editing language, with the same fallback as `tia_create_plc_tag` and `tia_update_plc_tag`. This fixes the empty comment listed as a known issue in v3.0.0.

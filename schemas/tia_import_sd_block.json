@@ -1,0 +1,50 @@
+{
+  "name": "tia_import_sd_block",
+  "description": "Import or replace one PLC block (OB, FB, FC, DB) or PLC data type from a SIMATIC SD document: the .s7dcl text (code, interface, properties) and optionally the .s7res YAML with the multilingual comments, given inline (s7dcl_content, s7res_content) or as a server-local .s7dcl file (file_path; a .s7res file of the same name next to it is used too). tia_get_block_code with format \u0027sd\u0027 returns both documents. SIMATIC SD (TIA Portal V21) covers LAD, FBD, SCL, mixed-language blocks, DBs and UDTs, not STL or GRAPH. It is not lossless: OBs are imported as program cycle OBs with an automatic number (refused unless allow_ob is true), and the IEC check, alarms, supervisions and some block attributes are not part of the format. An existing object of the same name is replaced where it is (ImportDocumentOptions.Override). Fail-safe (S7_Safety) objects and know-how protected objects are refused, also an existing PLC data type whose safety status cannot be established from its own declaration, and so is a document whose comments or literals are not closed (it cannot be classified as standard or fail-safe). A writing import only runs inside a TIA Portal project transaction (config.json tia.useTransactions true, the default); without one it is refused before anything changes. The import and the checks after it run in that transaction, so a failed import leaves the project unchanged; if TIA Portal cannot confirm the rollback, the error says so. It does not compile: when the result has IsConsistent false, run tia_compile. dry_run parses the declaration and checks the target and the refusal rules without a transaction and without changing the project; TIA Portal\u0027s own syntax and language checks only run in the real import. After a writing import the object must be found (a replaced object must be the one TIA Portal reported) and its consistency state (and for blocks the number) must be readable; otherwise the import is rolled back.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "s7dcl_content": {
+        "type": "string",
+        "description": "The .s7dcl document declaring exactly one ORGANIZATION_BLOCK, FUNCTION_BLOCK, FUNCTION, DATA_BLOCK or TYPE. Use this or file_path, not both."
+      },
+      "s7res_content": {
+        "type": "string",
+        "description": "Optional .s7res document (YAML) with the multilingual comments. Overrides a .s7res file next to file_path. Quote YAML values that contain \u0027#\u0027 or \u0027:\u0027."
+      },
+      "file_path": {
+        "type": "string",
+        "description": "Fully qualified server-local path to a .s7dcl file (e.g. one written by tia_export_project_files with block_format \u0027sd\u0027). Use this or s7dcl_content, not both."
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "Name of the target PLC (optional, defaults to first PLC)."
+      },
+      "folder": {
+        "type": "string",
+        "description": "Block or type group path for a new object (e.g. \u0027Motors/Pumps\u0027); the group must exist. An existing object stays in its folder; a different folder is refused."
+      },
+      "allow_ob": {
+        "type": "boolean",
+        "description": "Allow importing an organization block, which TIA Portal turns into a program cycle OB with an automatic number (default false).",
+        "default": false
+      },
+      "inactive_cultures": {
+        "type": "string",
+        "description": "Texts in .s7res for languages that are not active in the project: \u0027fail\u0027 (default: the import fails if the .s7res has texts in such a language), \u0027skip\u0027 (SkipInactiveCultures) or \u0027activate\u0027 (ActivateInactiveCultures, adds the languages to the project).",
+        "enum": [
+          "fail",
+          "skip",
+          "activate"
+        ],
+        "default": "fail"
+      },
+      "dry_run": {
+        "type": "boolean",
+        "description": "Only parse and check the declaration, the target and the refusal rules: report what would be created or replaced, change nothing (default false). TIA Portal\u0027s syntax and language checks only run in the real import. Must be a JSON boolean; any other value is rejected before anything else. Runs without a write transaction.",
+        "default": false
+      }
+    },
+    "additionalProperties": false
+  }
+}

@@ -1,5 +1,5 @@
 # Siemens TIA Portal V21 Openness MCP Server
-## Complete Tools Reference Dictionary (190 Tools)
+## Complete Tools Reference Dictionary (191 Tools)
 
 **Protocol Specification:** Model Context Protocol (MCP) JSON-RPC 2.0  
 **Transport Binding:** HTTP (`POST /mcp`), SSE (`GET /sse`), stdio  
@@ -14,7 +14,7 @@
 | :---: | :--- | :---: | :--- |
 | **1** | [Connection & Session Management](#category-1-connection--session-management-8-tools) | 8 | `tia_get_status`, `tia_list_processes`, `tia_connect`, `tia_disconnect`, `tia_get_project_info`, `tia_open_project`, `tia_save_project`, `tia_close_project` |
 | **2** | [Hardware & Device Topology](#category-2-hardware--device-topology-2-tools) | 2 | `tia_list_devices`, `tia_get_device_tree` |
-| **3** | [PLC Software, Blocks & Compilation](#category-3-plc-software-blocks--compilation-21-tools) | 21 | `tia_list_plcs`, `tia_list_blocks`, `tia_get_block_code`, `tia_get_block_info`, `tia_get_block_attributes`, `tia_set_block_attribute`, `tia_import_block`, `tia_import_scl_block`, `tia_rename_block`, `tia_delete_block`, `tia_list_plc_types`, `tia_get_plc_type`, `tia_get_type_info`, `tia_get_type_attributes`, `tia_get_tag_table_info`, `tia_import_plc_type`, `tia_rename_plc_type`, `tia_delete_plc_type`, `tia_compile`, `tia_get_compile_state`, `tia_get_db_member_attributes` |
+| **3** | [PLC Software, Blocks & Compilation](#category-3-plc-software-blocks--compilation-22-tools) | 22 | `tia_list_plcs`, `tia_list_blocks`, `tia_get_block_code`, `tia_get_block_info`, `tia_get_block_attributes`, `tia_set_block_attribute`, `tia_import_block`, `tia_import_scl_block`, `tia_import_sd_block`, `tia_rename_block`, `tia_delete_block`, `tia_list_plc_types`, `tia_get_plc_type`, `tia_get_type_info`, `tia_get_type_attributes`, `tia_get_tag_table_info`, `tia_import_plc_type`, `tia_rename_plc_type`, `tia_delete_plc_type`, `tia_compile`, `tia_get_compile_state`, `tia_get_db_member_attributes` |
 | **4** | [WinCC Unified HMI Engineering](#category-4-wincc-unified-hmi-screen--widget-engineering-51-tools) | 51 | `hmi_list_targets`, `hmi_list_screens`, `hmi_list_screen_groups`, `hmi_list_graphic_lists`, `hmi_create_screen`, `hmi_delete_screen`, `hmi_get_screen_items`, `hmi_get_screen_item`, `hmi_update_screen_item`, `hmi_read_event_scripts`, `hmi_set_event_script`, `hmi_delete_screen_items`, `hmi_add_label`, `hmi_add_button`, `hmi_add_toggle_switch`, `hmi_add_shape`, `hmi_add_io_field`, `hmi_set_tag_dynamization`, `hmi_delete_dynamization`, `hmi_update_dynamization_entry`, `hmi_set_expression_dynamization`, `hmi_set_expression_dynamization_entries`, `hmi_get_js_type_definitions`, `hmi_update_button_scripts`, `hmi_list_tag_tables`, `hmi_list_tags`, `hmi_create_tag`, `hmi_create_discrete_alarm`, `hmi_update_tag_acquisition_cycles`, `hmi_set_tag_range`, `hmi_create_data_log`, `hmi_assign_logging_tags`, `hmi_list_connections`, `hmi_create_connection`, `hmi_delete_connection`, `hmi_list_text_lists`, `hmi_create_text_list`, `hmi_delete_text_list`, `hmi_export_text_lists`, `hmi_compile`, `hmi_get_runtime_settings`, `hmi_set_start_screen`, `tia_list_tag_tables`, `tia_get_tags`, `hmi_export_json`, `hmi_read_export_file`, `hmi_begin_import`, `hmi_upload_import_file`, `hmi_import_json`, `hmi_patch_json`, `hmi_render_json` |
 | **5** | [Siemens TestSuite Automation](#category-5-siemens-testsuite-automation-2-tools) | 2 | `tia_testsuite_list_tests`, `tia_testsuite_load_test` |
 | **6** | [S7-PLCSIM Advanced Live Simulation & Testing](#category-6-s7-plcsim-advanced-live-simulation--testing-12-tools) | 12 | `plcsim_list_instances`, `plcsim_connect`, `plcsim_disconnect`, `plcsim_get_status`, `plcsim_set_operating_state`, `plcsim_set_scale_factor`, `plcsim_read_tag`, `plcsim_write_tag`, `plcsim_read_tags`, `plcsim_write_tags`, `plcsim_run_sequence`, `plcsim_run_mixing_sequence` |
@@ -218,7 +218,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
 
 ---
 
-## Category 3: PLC Software, Blocks & Compilation (21 Tools)
+## Category 3: PLC Software, Blocks & Compilation (22 Tools)
 
 ### 11. `tia_list_plcs`
 - **Description:** Lists all PLCs with block counts, UDT counts, and tag table counts.
@@ -337,6 +337,28 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
 - **Encoding:** the temporary `.scl` file is written as UTF-8 with BOM, so non-ASCII text in titles and comments is kept.
 - **New result fields:** `SourceFile`, `BackupTaken`, `ExistingWasConsistent` (read whenever a block is replaced; null only if unreadable), `PreImportBlockCompilation`, `PreviousBlockNumber` and `BlockNumber`. A warning appears when the block number changes, because a replace deletes the block and regenerates it; the old number is not restored. The `Compilation` object keeps `State`, `ErrorCount`, `WarningCount` and `Messages` (no `UpToDate`).
 - **Not verified against a live TIA Portal:** the pre-import compile of an inconsistent block, the block-number change, and non-ASCII text in imported blocks.
+
+---
+
+### 14b. `tia_import_sd_block`
+- **Description:** Imports or replaces one PLC block (OB, FB, FC, DB) or PLC data type from a SIMATIC SD document (TIA Portal V21 `PlcBlockComposition.ImportFromDocuments` / `PlcTypeComposition.ImportFromDocuments`). `tia_get_block_code` with `format: "sd"` and `tia_export_project_files` with `block_format: "sd"` produce such documents. The result is JSON.
+- **Parameters:**
+  | Parameter | Type | Required | Default | Description |
+  | :--- | :---: | :---: | :---: | :--- |
+  | `s7dcl_content` | string | One required | — | The `.s7dcl` document; it must declare exactly one `ORGANIZATION_BLOCK`, `FUNCTION_BLOCK`, `FUNCTION`, `DATA_BLOCK` or `TYPE`. Use this or `file_path`, not both. |
+  | `s7res_content` | string | No | null | The `.s7res` YAML with the multilingual comments. Overrides a `.s7res` file next to `file_path`. |
+  | `file_path` | string | One required | — | Fully qualified server-local `.s7dcl` path, at most 50 MiB. A `.s7res` file with the same name in the same folder is used too. |
+  | `plc_name` | string | No | null | Target PLC name. |
+  | `folder` | string | No | null | Existing block or type group for a new object. An existing object is replaced where it is; another folder is refused. |
+  | `allow_ob` | boolean | No | `false` | Allow importing an organization block. |
+  | `inactive_cultures` | string | No | `"fail"` | `"fail"` (an `.s7res` text in a language that is not active in the project makes the import fail, with a hint), `"skip"` (`SkipInactiveCultures`) or `"activate"` (`ActivateInactiveCultures`, adds the languages to the project). |
+  | `dry_run` | boolean | No | `false` | Parse the declaration and check the target and the refusal rules; nothing changes. The preview is decided before the dispatcher opens a transaction, so it runs without exclusive access or a write transaction (it is still serialized with other changes and with project switches). TIA Portal's own syntax and language checks only run in the real import, so a preview can pass a document that the import then rejects. Must be a JSON `true` or `false`: a string (`"true"`), number, `null`, array or object is rejected before any transaction is requested. |
+- **Checks before any change:** the document must declare exactly one object. A scanner masks `//`, `(* *)` and `/* */` comments and `'...'` string literals (with `$` escapes) while keeping `"..."` names and pragma values, so a comment marker inside a literal or a line comment opens nothing. A document with an unclosed block comment, string literal or quoted name, or with an `S7_Safety` attribute whose value is not a double-quoted `TRUE` or `FALSE` (or that is set to both), cannot be classified as standard or fail-safe and is refused. `S7_Safety` only counts as an attribute name in an attribute block (`{ ... }`, right after `{` or `;`); a block named `"S7_Safety"`, an author or comment value that mentions it, or a variable of that name is plain text, while `S7_Safety` elsewhere inside an attribute block makes the document unclassifiable. Refused, with nothing changed: fail-safe objects (an `S7_Safety := "TRUE"` attribute outside comments, an existing F-block of that name, or an existing PLC data type whose own SIMATIC SD declaration is fail-safe), an existing PLC data type whose safety status cannot be established (its declaration cannot be exported or classified, for example in online mode), know-how protected objects, an existing object of another kind (for example an FC for an FB document), an ambiguous name, a block named like a technology object, and OBs without `allow_ob`. The target folder is resolved first.
+- **Import:** the documents are written to a temporary folder as UTF-8 without BOM, and `ImportFromDocuments` runs with `Override` when the object exists. A writing import needs an active project transaction of the attached project (attached TIA Portal, `"useTransactions": true` in `config.json`, the default): without one, or when the open transaction belongs to another project, it is refused before the first change, because only the transaction makes the import atomic. The import and the mandatory checks after it run inside the transaction, which is committed only when all of them succeed: the imported object must be found, its `IsConsistent` state must be read and, for blocks, its number. A replaced object must be the one TIA Portal reported as imported: if the import result names no object, the check fails instead of finding the previous object by name. A failed or empty read is an error that names the object and the check and rolls the import back. The OB type and the number collision check are optional: when they cannot be read, `Warnings` says so instead of reporting no collision. a `Failure` state or any error rolls the project back. If TIA Portal cannot confirm the rollback, the error says that the project may be partly changed instead of reporting a rollback. `PartialSuccess` messages are listed in `Warnings`.
+- **What SIMATIC SD loses:** TIA Portal imports every OB as a program cycle OB with an automatic number, so OBs need `allow_ob`, and the result reports `PreviousObType`/`ObType` and `PreviousNumber`/`Number` with a warning when they change. The IEC check, alarms, supervisions and some block attributes are not part of the format. Without `.s7res` the multilingual comments (network titles, comments) are not imported. An imported OB gets an automatic number that can collide with an existing OB (for example OB1); the other OB then becomes inconsistent until the number is changed and the PLC is compiled. The result warns about such number collisions.
+- **No compile:** compiling is not allowed inside the transaction. When `IsConsistent` is `false`, run `tia_compile` (with `type_name` for a UDT).
+- **Result fields:** `Imported`, `DryRun`, `Message`, `Name`, `Kind` (`OB`, `FB`, `FC`, `DB`, `UDT`), `PlcName`, `Folder`, `ReplacesExisting`, `ResourcesIncluded`, `SourceFile`, `State` (`Success`, `PartialSuccess`), `ProgrammingLanguage`, `PreviousNumber`, `Number`, `PreviousObType`, `ObType`, `IsConsistent`, `Warnings`.
+- **V21 / V21.1:** `ImportFromDocuments` belongs to the V21 Openness API, which V21.1 also uses. A `.s7dcl` exported by V21.1 carries extra `S7_MLC`/`S7_Comment` pragmas.
 
 ---
 
@@ -2721,4 +2743,16 @@ The library tools `tia_instantiate_library_type`, `tia_instantiate_master_copy` 
 open their own transaction after opening a global library; `tia_create_watch_table` and `tia_set_watch_table_rows`
 open theirs after exporting the current rows. The VCI tools, `tia_export_project_files` and `tia_styleguide_*` are serialized but not wrapped.
 
-Switch it off with `"useTransactions": false` in the `tia` section of `config.json`.
+Switch it off with `"useTransactions": false` in the `tia` section of `config.json`. `tia_import_sd_block` then refuses
+writing imports (its `dry_run` still works), because it promises an unchanged project after a failed import.
+
+A call that runs inside a transaction opened by an outer call joins it; the outer call commits or rolls back. Joining
+requires the same project: a nested call for another project is refused before it runs. A nested call that fails (an
+exception, an error result or a commit check that throws) marks the transaction, so the outer call rolls back even if it
+turned the failure into a result. `tia_connect`, `tia_disconnect`, `tia_open_project`, `tia_close_project`, `tia_create_project` and
+`tia_retrieve_project` take the same lock as the transactions, so the attached project cannot change while a
+transaction call runs; they wait until it has ended. On the transaction's own thread (a nested call) they are refused
+and the transaction is rolled back. If TIA
+Portal cannot open the transaction, the error says that nothing was changed. If ending the transaction fails, the error
+says that the rollback (or commit) could not be confirmed and the project must be checked; it is not reported as rolled
+back.

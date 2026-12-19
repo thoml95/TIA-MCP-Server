@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Siemens.Engineering;
 using Siemens.Engineering.SW;
 using Siemens.Engineering.SW.Blocks;
 using Siemens.Engineering.SW.Types;
@@ -11,8 +12,9 @@ namespace TiaOpennessMcp.Tia
 {
     // SIMATIC SD (V21 Openness "Exporting and importing blocks in SIMATIC SD format"): PlcBlock.ExportAsDocuments and
     // PlcType.ExportAsDocuments write one .s7dcl (code, interface, properties) and, when the object has multilingual
-    // comments, one .s7res (YAML texts per culture). Read-only here: tia_get_block_code format 'sd' and
-    // tia_export_project_files block_format 'sd'/'both'.
+    // comments, one .s7res (YAML texts per culture). Read: tia_get_block_code format 'sd' and tia_export_project_files
+    // block_format 'sd'/'both'. Write: tia_import_sd_block (PlcBlockComposition/PlcTypeComposition.ImportFromDocuments),
+    // which runs inside the tool's project transaction, so a failed import leaves the project unchanged.
     public partial class TiaManager
     {
         internal const string SdDeclarationExtension = ".s7dcl";
@@ -253,5 +255,259 @@ namespace TiaOpennessMcp.Tia
             if (string.IsNullOrEmpty(path)) return;
             try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+
+        public SdImportResult ImportSdDocument(
+            string? plcName,
+            string declaration,
+            string? resources,
+            string? folder,
+            bool allowOb,
+            bool dryRun,
+            string? inactiveCultures,
+            string? sourceFile)
+        {
+            // Checks that need no project come first: an unclassifiable or fail-safe document and a write without a
+            // transaction are refused before TIA Portal is touched.
+            SdDeclarationInfo info = SimaticSdLogic.ParseDeclaration(declaration);
+            if (info.IsSafety)
+                throw new InvalidOperationException(SimaticSdLogic.CheckImportAllowed(info, allowOb, false, null, null, null) + " Nothing was imported.");
+            string cultures = SimaticSdLogic.NormalizeInactiveCultures(inactiveCultures);
+            string? transactionError = SimaticSdLogic.CheckWriteTransaction(dryRun, IsInProjectTransaction, IsInProjectTransactionForCurrentProject);
+            if (transactionError != null)
+                throw new InvalidOperationException(transactionError);
+            var plc = FindPlc(plcName);
+            bool isType = info.Kind == "UDT";
+            var result = new SdImportResult
+            {
+                Name = info.Name,
+                Kind = info.Kind,
+                PlcName = plc.Name,
+                DryRun = dryRun,
+                SourceFile = sourceFile,
+                ResourcesIncluded = !string.IsNullOrWhiteSpace(resources)
+            };
+
+            PlcBlock? existingBlock = null;
+            PlcBlockGroup? existingBlockGroup = null;
+            PlcType? existingType = null;
+            string? existingFolder = null;
+            string? existingKind = null;
+            string? existingLanguage = null;
+            if (isType)
+            {
+                var matches = CollectPlcTypeLocations(plc.TypeGroup)
+                    .Where(l => string.Equals(l.Name, info.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count > 1)
+                    throw new InvalidOperationException($"PLC data type name '{info.Name}' is ambiguous in PLC '{plc.Name}'; nothing was imported.");
+                if (matches.Count == 1)
+                {
+                    existingType = matches[0].Type;
+                    existingFolder = matches[0].GroupPath;
+                    existingKind = "UDT";
+                }
+            }
+            else
+            {
+                string? technologyObjectName = FindTechnologyObjectNameForBlockImport(plc, info.Name);
+                if (technologyObjectName != null)
+                    throw new InvalidOperationException(
+                        $"'{info.Name}' is the name of technology object '{technologyObjectName}' in PLC '{plc.Name}'; blocks and technology objects share one name space. Nothing was imported.");
+                List<BlockLocation> matches = FindBlockLocations(plc.BlockGroup, info.Name);
+                if (matches.Count > 1)
+                    throw new InvalidOperationException($"Block name '{info.Name}' is ambiguous in PLC '{plc.Name}'; nothing was imported.");
+                if (matches.Count == 1)
+                {
+                    existingBlock = matches[0].Block;
+                    existingBlockGroup = matches[0].Group;
+                    existingFolder = matches[0].FolderPath;
+                    existingKind = SimaticSdLogic.KindOfBlockType(GetBlockTypeName(existingBlock));
+                    existingLanguage = existingBlock.ProgrammingLanguage.ToString();
+                }
+            }
+
+            bool exists = existingBlock != null || existingType != null;
+            IEngineeringObject? existingObject = existingBlock != null ? existingBlock : (IEngineeringObject?)existingType;
+            bool? knowHowProtected = existingObject != null ? (bool?)GetSafeAttributeObj(existingObject, "IsKnowHowProtected") : null;
+            // A PLC data type has no programming language: its own SD declaration says whether it is fail-safe. When that
+            // cannot be read, the type is not replaced.
+            bool? existingSafety = false;
+            string? existingSafetyError = null;
+            if (existingType != null)
+            {
+                PlcType typeToCheck = existingType;
+                existingSafety = SimaticSdLogic.ClassifyExistingSafety(() => ReadSdDocuments(null, typeToCheck).Declaration, out existingSafetyError);
+            }
+            string? refusal = SimaticSdLogic.CheckImportAllowed(info, allowOb, exists, existingKind, existingLanguage, knowHowProtected, existingSafety, existingSafetyError);
+            if (refusal != null)
+                throw new InvalidOperationException(refusal + " Nothing was imported.");
+
+            if (exists && !string.IsNullOrWhiteSpace(folder) &&
+                !string.Equals(NormalizeGroupPath(folder), NormalizeGroupPath(existingFolder), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"'{info.Name}' already exists in folder '{existingFolder}', not in '{folder}'. SIMATIC SD import replaces it where it is; omit folder or move the object first. Nothing was imported.");
+            }
+
+            result.Folder = exists ? existingFolder ?? "" : NormalizeGroupPath(folder);
+            result.ReplacesExisting = exists;
+            if (existingBlock != null)
+            {
+                PlcBlock block = existingBlock;
+                result.PreviousNumber = TryReadBlockValue(() => block.Number);
+                if (block is OB ob) result.PreviousObType = TryReadText(() => ob.SecondaryType);
+            }
+
+            // Resolve the target composition before anything changes, so a wrong folder fails first.
+            PlcBlockComposition? blockTarget = null;
+            PlcTypeComposition? typeTarget = null;
+            if (isType)
+                typeTarget = ResolvePlcTypeGroup(plc, result.Folder).Types;
+            else
+                blockTarget = (existingBlockGroup ?? FindBlockGroup(plc.BlockGroup, result.Folder)).Blocks;
+
+            if (info.Kind == "OB")
+                result.Warnings.Add("SIMATIC SD does not keep the OB type: TIA Portal imports the OB as a program cycle OB with an automatic number. Check the OB type, number and priority after the import.");
+            if (!result.ResourcesIncluded)
+                result.Warnings.Add("No .s7res document was given, so the multilingual comments (network titles, comments) are not imported.");
+
+            if (dryRun)
+            {
+                result.Message = exists
+                    ? $"Dry run: '{info.Name}' ({info.Kind}) would replace the existing object in folder '{result.Folder}'."
+                    : $"Dry run: '{info.Name}' ({info.Kind}) would be created in folder '{result.Folder}'.";
+                return result;
+            }
+
+            // Checked again right before the first change (the dry run has returned above).
+            transactionError = SimaticSdLogic.CheckWriteTransaction(false, IsInProjectTransaction, IsInProjectTransactionForCurrentProject);
+            if (transactionError != null)
+                throw new InvalidOperationException(transactionError);
+
+            ImportDocumentOptions options = exists ? ImportDocumentOptions.Override : ImportDocumentOptions.None;
+            if (cultures == "skip") options |= ImportDocumentOptions.SkipInactiveCultures;
+            else if (cultures == "activate") options |= ImportDocumentOptions.ActivateInactiveCultures;
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "tia_mcp_sd_import_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                const string baseName = "import";
+                WriteSdImportDocuments(tempDir, baseName, declaration, result.ResourcesIncluded ? resources : null);
+
+                DocumentResultState state;
+                DocumentResultMessageComposition messages;
+                IEngineeringObject? imported = null;
+                try
+                {
+                    if (isType)
+                    {
+                        DocumentImportResultForTypes typeResult = typeTarget!.ImportFromDocuments(new DirectoryInfo(tempDir), baseName, options);
+                        state = typeResult.State;
+                        messages = typeResult.Messages;
+                        imported = typeResult.ImportedPlcTypes?.Cast<PlcType>().FirstOrDefault(t => string.Equals(t.Name, info.Name, StringComparison.OrdinalIgnoreCase));
+                    }
+                    else
+                    {
+                        DocumentImportResultForBlocks blockResult = blockTarget!.ImportFromDocuments(new DirectoryInfo(tempDir), baseName, options);
+                        state = blockResult.State;
+                        messages = blockResult.Messages;
+                        imported = blockResult.ImportedPlcBlocks?.Cast<PlcBlock>().FirstOrDefault(b => string.Equals(b.Name, info.Name, StringComparison.OrdinalIgnoreCase));
+                    }
+                }
+                catch (EngineeringException ex) when (cultures == "fail" && ex.Message.IndexOf("culture", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    throw new InvalidOperationException(
+                        ex.Message + " The .s7res has texts in a language that is not active in the project: pass inactive_cultures 'skip' to leave them out or 'activate' to add the language to the project.", ex);
+                }
+
+                result.State = state.ToString();
+                var texts = new List<string>();
+                foreach (DocumentResultMessage message in messages)
+                {
+                    if (!string.IsNullOrWhiteSpace(message.Message)) texts.Add(message.Message.Trim());
+                    if (texts.Count >= 50) break;
+                }
+                if (state == DocumentResultState.Failure)
+                    throw new InvalidOperationException($"SIMATIC SD import of '{info.Name}' failed." + FormatSdMessages(texts));
+                if (state != DocumentResultState.Success)
+                    foreach (string text in texts) result.Warnings.Add("SIMATIC SD: " + text);
+
+                IEngineeringObject? reported = imported;
+                SimaticSdLogic.ApplySdPostChecks(result, isType, plc.Name, new SdPostCheckAccess
+                {
+                    Reported = () => reported,
+                    FindImported = () => (isType
+                        ? (IEngineeringObject?)CollectPlcTypeLocations(plc.TypeGroup).FirstOrDefault(l => string.Equals(l.Name, info.Name, StringComparison.OrdinalIgnoreCase))?.Type
+                        : FindBlockLocations(plc.BlockGroup, info.Name).FirstOrDefault()?.Block),
+                    // Strict reads: an exception or a missing value fails the import (GetSafeAttributeObj would hide both).
+                    ReadConsistent = o => (bool?)((IEngineeringObject)o).GetAttribute("IsConsistent"),
+                    ReadNumber = o => ((PlcBlock)o).Number,
+                    ReadLanguage = o => TryReadText(() => ((PlcBlock)o).ProgrammingLanguage.ToString()),
+                    IsOb = o => o is OB,
+                    ReadObType = o => TryReadText(() => ((OB)o).SecondaryType),
+                    KindOf = o => SimaticSdLogic.KindOfBlockType(GetBlockTypeName((PlcBlock)o)),
+                    OtherBlocksOfKind = (o, kind) => CollectPlcBlockLocations(plc.BlockGroup)
+                        .Where(l => !string.Equals(l.Name, ((PlcBlock)o).Name, StringComparison.OrdinalIgnoreCase) &&
+                                    SimaticSdLogic.KindOfBlockType(GetBlockTypeName(l.Block)) == kind)
+                        .Select(l => new KeyValuePair<string, int?>(l.Name, TryReadBlockValue(() => l.Block.Number)))
+                        .ToList()
+                });
+                result.Message = $"Imported '{info.Name}' ({info.Kind}) from SIMATIC SD" + (exists ? ", replacing the existing object." : ".");
+                return result;
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        /// <summary>
+        /// Writes the documents ImportFromDocuments reads: the declaration and the resources exactly as given, without a
+        /// leading BOM, as UTF-8 without BOM. The scanner's masked copy is only used for the checks, never written.
+        /// </summary>
+        internal static void WriteSdImportDocuments(string directory, string baseName, string declaration, string? resources)
+        {
+            var utf8 = new UTF8Encoding(false);
+            File.WriteAllText(Path.Combine(directory, baseName + SdDeclarationExtension), declaration.TrimStart('\uFEFF'), utf8);
+            if (resources != null)
+                File.WriteAllText(Path.Combine(directory, baseName + SdResourceExtension), resources.TrimStart('\uFEFF'), utf8);
+        }
+
+        private static string? TryReadText(Func<string> read)
+        {
+            try { return read(); }
+            catch (Exception ex) when (!(ex is OutOfMemoryException)) { return null; }
+        }
+    }
+
+    public sealed class SdImportResult
+    {
+        public bool Imported { get; set; }
+        public bool DryRun { get; set; }
+        public string Message { get; set; } = "";
+        public string Name { get; set; } = "";
+        // "OB", "FB", "FC", "DB" or "UDT".
+        public string Kind { get; set; } = "";
+        public string PlcName { get; set; } = "";
+        public string Folder { get; set; } = "";
+        public bool ReplacesExisting { get; set; }
+        public bool ResourcesIncluded { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? SourceFile { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? State { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? ProgrammingLanguage { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? PreviousNumber { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? Number { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? PreviousObType { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? ObType { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? IsConsistent { get; set; }
+        public List<string> Warnings { get; } = new List<string>();
     }
 }
