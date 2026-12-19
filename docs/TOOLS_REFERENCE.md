@@ -2299,10 +2299,11 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
   an entry outside the export folder, with invalid characters, an empty segment (`a//b`), a segment with a trailing
   dot or space, or a segment in 8.3 short-name form (`PRODUC~1`, `PUMP~12.S7D`; a long name such as
   `FB_Pump~1_backup` is normal) is ignored (warning), so two spellings never name one file. The same rule applies to
-  the paths the export writes: an object or group whose name has the 8.3 short-name form is not written (error,
-  previous files kept); rename it. The manifest is decoded strictly as UTF-8. Nothing is written or deleted through a
+  the paths the export writes: an object or group whose name has the 8.3 short-name form (base name of at most 8
+  characters, so `MOTOR1~12` is a long name) is not written (error); rename it. In that run no stale file is
+  removed (warning), because the object's previous files under its old long name cannot be told apart. The manifest is decoded strictly as UTF-8. Nothing is written or deleted through a
   junction or symbolic link below the export folder: a stale file behind one is kept (warning), an object whose path
-  runs through one is an error and keeps its previous files.
+  runs through one, or whose file is itself a symbolic link, is an error and keeps its previous files.
   The export is serialized with other changes and project switches, so two exports never interleave.
   If the previous manifest cannot be read (locked), nothing is removed and the manifest is not rewritten (error). The
   manifest is published through a temporary file; if it cannot be replaced (for example read-only), the old manifest

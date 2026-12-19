@@ -27,7 +27,8 @@ namespace TiaOpennessMcp.Tia
 
         // A path segment in the form of a Windows 8.3 short name (PRODUC~1, PUMP~12.S7D) can alias another file or
         // folder: at most 6 characters, '~', digits, and an extension of at most 3 characters.
-        private static readonly Regex ShortNameSegment = new Regex(@"^[^.~]{1,6}~[0-9]{1,6}(\.[^.]{0,3})?$", RegexOptions.Compiled);
+        // The base name (before the first dot) has at most 8 characters, like every 8.3 name; MOTOR1~12 is a long name.
+        private static readonly Regex ShortNameSegment = new Regex(@"^(?=[^.]{1,8}(\.|$))[^.~]{1,6}~[0-9]{1,6}(\.[^.]{0,3})?$", RegexOptions.Compiled);
 
         private readonly string _root;
         // _root with exactly one trailing separator (also for a drive root), for containment checks.
@@ -44,6 +45,9 @@ namespace TiaOpennessMcp.Tia
         private readonly HashSet<string> _removedByObject = new HashSet<string>(PathComparer);
         // The previous manifest exists but could not be read: nothing is removed and the manifest is not rewritten.
         private readonly bool _manifestUnreadable;
+        // A path the export would write was refused as non-canonical (8.3 short-name form): the object may have been
+        // renamed from a long name, whose previous files cannot be told apart, so no stale file is removed in this run.
+        private bool _cleanupSuspended;
 
         public ProjectExportBook(string root, bool removeStale)
         {
@@ -110,10 +114,19 @@ namespace TiaOpennessMcp.Tia
         {
             string key = Normalize(rel);
             if (!IsCanonicalInsideRoot(key))
-                throw new InvalidOperationException($"'{key}' is not written: a name in it has the form of a Windows 8.3 short name or is not a plain name, so it could stand for another file. Rename the object.");
+            {
+                if (!_cleanupSuspended)
+                    Report.Warnings.Add("No stale files are removed in this run, because an object or group name has the form of a Windows 8.3 short name; its previous files may be among them.");
+                _cleanupSuspended = true;
+                throw new InvalidOperationException(
+                    $"'{key}' is not written: a name in it has the form of a Windows 8.3 short name or is not a plain name, so it could stand for another file. Rename the object.");
+            }
             string full = Full(key);
             if (HasLinkBelowRoot(full))
                 throw new InvalidOperationException($"'{key}' is not written: a folder on its path is a junction or symbolic link.");
+            // A file that is itself a symbolic link would be written through to its target.
+            if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException($"'{key}' is not written: the file is a symbolic link.");
             return full;
         }
 
@@ -212,7 +225,7 @@ namespace TiaOpennessMcp.Tia
                 foreach (string rel in _oldFileOrder.Where(f => !current.Contains(f)))
                 {
                     // A failed object keeps its previous manifest entries, also without remove_stale.
-                    if (IsKept(rel)) { _files.Add(rel); continue; }
+                    if (IsKept(rel) || _cleanupSuspended) { _files.Add(rel); continue; }
                     if (!_removeStale || _removedByObject.Contains(rel)) continue;
                     try
                     {
