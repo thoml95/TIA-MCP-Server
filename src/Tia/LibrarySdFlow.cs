@@ -55,6 +55,41 @@ namespace TiaOpennessMcp.Tia
             return source;
         }
 
+        /// <summary>
+        /// Copies the declaration and (if present) the resources into a new private temporary folder (base name
+        /// "import") and returns that snapshot. The declaration scan and CreateFromDocuments then read the same bytes,
+        /// so a file replaced in the user folder after the scan cannot reach TIA Portal. A file source only.
+        /// </summary>
+        public LibrarySdSource StageCopy()
+        {
+            if (IsTemporary) return this;
+            if (!File.Exists(DeclarationPath))
+                throw new FileNotFoundException($"{Path.GetFileName(DeclarationPath)} was not found in {DirectoryPath}. Nothing was created.", DeclarationPath);
+            string directory = Path.Combine(Path.GetTempPath(), "tia_mcp_libsd_stage_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            var staged = new LibrarySdSource
+            {
+                DirectoryPath = directory,
+                BaseName = "import",
+                DeclarationPath = Path.Combine(directory, "import" + TiaManager.SdDeclarationExtension),
+                ResourcePath = Path.Combine(directory, "import" + TiaManager.SdResourceExtension),
+                IsTemporary = true
+            };
+            try
+            {
+                File.Copy(DeclarationPath, staged.DeclarationPath);
+                if (File.Exists(ResourcePath)) File.Copy(ResourcePath, staged.ResourcePath);
+                foreach (string path in new[] { staged.DeclarationPath, staged.ResourcePath })
+                    if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
+            }
+            catch
+            {
+                staged.DeleteTemporary();
+                throw;
+            }
+            return staged;
+        }
+
         /// <summary>Deletes the own temporary folder (never a user directory).</summary>
         public void DeleteTemporary()
         {
@@ -90,6 +125,8 @@ namespace TiaOpennessMcp.Tia
         object ResolveTypeGroup(object plc, string? groupPath);
         object ResolveBlockGroup(object plc, string? groupPath);
         bool PlcHasObject(object plc, string name, bool isType);
+        // Whether the PLC object 'name' is fail-safe: true, false, or null when that cannot be established (error says why).
+        bool? PlcObjectSafety(object plc, string name, bool isType, out string? error);
         object ResolveType(string? typeId, string? typeName);
         string TypeNameOf(object type);
         // Version object and version number of every version of the type.
@@ -160,6 +197,16 @@ namespace TiaOpennessMcp.Tia
                 string typeName = api.TypeNameOf(type);
                 if (!string.Equals(typeName, info.Name, StringComparison.Ordinal))
                     throw new ArgumentException($"The document declares '{info.Name}', but the library type is '{typeName}'.");
+                // The new version replaces the PLC object of that name (the test instance); a fail-safe object, or one
+                // whose safety status is unknown, is never replaced.
+                if (api.PlcHasObject(plc, info.Name, isType))
+                {
+                    bool? safety = api.PlcObjectSafety(plc, info.Name, isType, out string? safetyError);
+                    if (safety == true)
+                        throw new InvalidOperationException($"The existing {what} '{info.Name}' in PLC '{plcName}' is a fail-safe object; this server never writes safety programs. Nothing was created.");
+                    if (safety == null)
+                        throw new InvalidOperationException($"It could not be established whether the existing {what} '{info.Name}' in PLC '{plcName}' is a fail-safe object ({safetyError ?? "unknown"}), so it is not replaced. Nothing was created.");
+                }
                 if (releaseNumber != null)
                     CheckReleaseNumberFree(typeName, api.VersionsOf(type), releaseNumber, null);
                 transfer = api.CreateVersion(source, group, type, r.Override, cultures);
@@ -209,6 +256,23 @@ namespace TiaOpennessMcp.Tia
                 if (Version.TryParse(version.Value, out Version? existing) && existing == number)
                     throw new InvalidOperationException($"'{typeName}' already has a version {number}; two versions with the same number cannot be told apart. Pass another release_version. Nothing was kept.");
             }
+        }
+
+        /// <summary>
+        /// The one version with this number. An unparsable number, a missing number and a number that two versions share
+        /// (possible in TIA Portal) are refused, so a number never picks one of two versions silently. Production
+        /// (ResolveTypeVersion) and the offline doubles use this method.
+        /// </summary>
+        public static T ResolveVersionByNumber<T>(IEnumerable<T> versions, Func<T, Version?> numberOf, string typeName, string version) where T : class
+        {
+            if (!Version.TryParse((version ?? "").Trim().TrimStart('V', 'v'), out Version? wanted))
+                throw new ArgumentException($"version '{version}' is not a version number such as 1.0.2.");
+            List<T> all = versions.ToList();
+            List<T> matches = all.Where(v => numberOf(v) == wanted).ToList();
+            if (matches.Count > 1)
+                throw new ArgumentException($"'{typeName}' has {matches.Count} versions numbered {wanted}, so the number does not identify one version. Resolve the duplicate in TIA Portal first.");
+            return matches.FirstOrDefault()
+                ?? throw new ArgumentException($"'{typeName}' has no version {wanted}. Versions: {string.Join(", ", all.Select(numberOf))}.");
         }
 
         private static Version ParseNumber(string number) =>

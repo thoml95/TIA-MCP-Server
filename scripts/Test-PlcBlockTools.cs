@@ -120,6 +120,7 @@ internal static class PlcBlockToolTests
         TestLibrarySd(transactional);
         TestLibrarySdReviewFixes();
         TestLibrarySdAdapters();
+        TestLibrarySdRound3();
     }
 
     private static void TestLibrarySd(FieldInfo transactional)
@@ -658,8 +659,9 @@ internal static class PlcBlockToolTests
             ExpectError(registry, deleteTool, "{\"type_name\":\"ZZ_SDLIB_Test\",\"version\":\"0.0.1\",\"delete_test_instance\":true,\"dry_run\":" + value + "}", "dry_run must be a boolean");
         }
         ExpectError(registry, deleteTool, Json(new { type_name = "ZZ_SDLIB_Test", dry_run = true }), "Not attached to TIA Portal");
-        ExpectError(registry, deleteTool, Json(new { type_name = "ZZ_SDLIB_Test", dry_run = false }), "Not attached to TIA Portal");
-        ExpectError(registry, deleteTool, Json(new { type_name = "ZZ_SDLIB_Test" }), "Not attached to TIA Portal");
+        // A real delete offline: refused for the missing transaction before the library is opened (review round 3).
+        ExpectError(registry, deleteTool, Json(new { type_name = "ZZ_SDLIB_Test", dry_run = false }), "only inside a TIA Portal project transaction");
+        ExpectError(registry, deleteTool, Json(new { type_name = "ZZ_SDLIB_Test" }), "only inside a TIA Portal project transaction");
 
         // 3. release_version is checked before anything is created, with and without transactions.
         const string createTool = "tia_create_library_type_from_sd";
@@ -672,7 +674,8 @@ internal static class PlcBlockToolTests
                 TiaManager.Instance.UseProjectTransactions = transactions;
                 ExpectError(registry, createTool, Json(new { mode = "type", s7dcl_content = sd, release = true, release_version = "1.x.0" }), "release_version '1.x.0'");
                 ExpectError(registry, createTool, Json(new Dictionary<string, object> { { "mode", "version" }, { "type_name", "ZZ_SDLIB_Test" }, { "override", true }, { "s7dcl_content", sd }, { "release", true }, { "release_version", "1.x.0" } }), "release_version '1.x.0'");
-                ExpectError(registry, createTool, Json(new { mode = "type", s7dcl_content = sd, release = true, release_version = "v1.0.0" }), "Not attached to TIA Portal");
+                // A valid request offline: refused for the missing transaction before the library is opened (review round 3).
+                ExpectError(registry, createTool, Json(new { mode = "type", s7dcl_content = sd, release = true, release_version = "v1.0.0" }), "only inside a TIA Portal project transaction");
             }
         }
         finally
@@ -1172,7 +1175,16 @@ internal static class PlcBlockToolTests
             if (!fake.HasGroup) throw new ArgumentException("Group 'Test' was not found in PLC '" + fake.Name + "'.");
             return isType ? fake.TypeGroup : fake.BlockGroup;
         }
-        public bool PlcHasObject(object plc, string name, bool isType) { return false; }
+        public bool HasExisting;
+        public bool? ExistingSafety = false;
+        public int SafetyChecks;
+        public bool PlcHasObject(object plc, string name, bool isType) { return HasExisting; }
+        public bool? PlcObjectSafety(object plc, string name, bool isType, out string error)
+        {
+            SafetyChecks++;
+            error = ExistingSafety == null ? "This function is not supported in online mode" : null;
+            return ExistingSafety;
+        }
         public object ResolveType(string typeId, string typeName) { return TypeObject; }
         public string TypeNameOf(object type) { return TypeName; }
         public IReadOnlyList<KeyValuePair<object, string>> VersionsOf(object type) { return TypeVersions; }
@@ -1371,12 +1383,10 @@ internal static class PlcBlockToolTests
         public string TypeName { get { return "ZZ_T"; } }
         public string TypeId { get { return "type-id"; } }
         public IReadOnlyList<object> Versions() { return List.Cast<object>().ToList(); }
+        // The production resolver (ResolveTypeVersion uses the same method), not an own copy of the rule.
         public object ResolveVersion(string version)
         {
-            List<FakeVersion> matches = List.Where(v => v.Number == version).ToList();
-            if (matches.Count == 0) throw new ArgumentException("'ZZ_T' has no version " + version + ".");
-            if (matches.Count > 1) throw new ArgumentException("'ZZ_T' has " + matches.Count + " versions numbered " + version + ".");
-            return matches[0];
+            return LibrarySdFlow.ResolveVersionByNumber(List, v => Version.Parse(v.Number), "ZZ_T", version);
         }
         public string NumberOf(object version) { return ((FakeVersion)version).Number; }
         public bool IsInWork(object version) { return ((FakeVersion)version).InWork; }
@@ -1628,5 +1638,173 @@ internal static class PlcBlockToolTests
             return "ok";
         }, ProjectA, out outcome);
         Check(!nameLookup && scope.Commits == 1 && state["FB_Pump"] == "new" && replaced.Number == 5, "R4: an override with a reported object commits");
+    }
+    // ---- PR 6 review round 3 -------------------------------------------------------------------------------------
+
+    private static List<string> Publish(string source, string target, string baseName, Action<string, string> replace, Action<string> delete)
+    {
+        MethodInfo method = typeof(TiaManager).GetMethod("PublishLibraryDocuments", BindingFlags.NonPublic | BindingFlags.Static);
+        try
+        {
+            return (List<string>)method.Invoke(null, new object[] { source, target, baseName, replace, delete });
+        }
+        catch (TargetInvocationException error)
+        {
+            throw error.InnerException;
+        }
+    }
+
+    private static void SeedLibraryTarget(string target)
+    {
+        foreach (string file in Directory.GetFiles(target)) { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); }
+        File.WriteAllText(Path.Combine(target, "Pump.s7dcl"), "old dcl");
+        File.WriteAllText(Path.Combine(target, "Pump.s7res"), "old res");
+        File.WriteAllText(Path.Combine(target, "Pump.libinfo"), "old info");
+        File.WriteAllText(Path.Combine(target, "Pump.libint"), "old int");
+        File.WriteAllText(Path.Combine(target, "Other.s7dcl"), "other");
+        File.WriteAllText(Path.Combine(target, "notes.txt"), "notes");
+    }
+
+    private static void TestLibrarySdRound3()
+    {
+        // L1: mode 'version' checks the PLC object that the new version replaces.
+        string dir = Path.Combine(_temporary, "libsd-r3-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "PumpNew.s7dcl"), "FUNCTION_BLOCK \"PumpNew\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        foreach (bool? safety in new bool?[] { true, null, false })
+        {
+            FakeCreateAccess api = Api(new FakePlc("PLC_1"));
+            api.HasExisting = true;
+            api.ExistingSafety = safety;
+            string label = "L1 (" + (safety == null ? "unknown" : safety.ToString()) + "): ";
+            if (safety == false)
+            {
+                LibrarySdCreateResult created = CreateFlow(api, LibrarySdSource.FromFile(dir, "PumpNew"), "version", null, null, false);
+                Check(created.Created && api.VersionImports == 1 && api.SafetyChecks == 1, label + "a standard test instance is replaced");
+            }
+            else
+            {
+                Throws<InvalidOperationException>(() => CreateFlow(api, LibrarySdSource.FromFile(dir, "PumpNew"), "version", null, null, false),
+                    label + "refused", safety == true ? "is a fail-safe object" : "could not be established");
+                Check(api.Imports == 0, label + "nothing was imported");
+            }
+        }
+        FakeCreateAccess none = Api(new FakePlc("PLC_1"));
+        CreateFlow(none, LibrarySdSource.FromFile(dir, "PumpNew"), "version", null, null, false);
+        Check(none.SafetyChecks == 0 && none.VersionImports == 1, "L1: without an existing PLC object no safety check is needed");
+
+        // L2: the staged snapshot is what the scan and TIA Portal read; a later change of the user file does not reach it.
+        File.WriteAllText(Path.Combine(dir, "PumpNew.s7res"), "user resources\n");
+        LibrarySdSource original = LibrarySdSource.FromFile(dir, "PumpNew");
+        LibrarySdSource staged = original.StageCopy();
+        try
+        {
+            Check(staged.IsTemporary && staged.DirectoryPath != original.DirectoryPath && staged.BaseName == "import", "L2: a private temporary snapshot");
+            File.WriteAllText(original.DeclarationPath, "{ S7_Safety := \"TRUE\" }\nFUNCTION_BLOCK \"PumpNew\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+            File.WriteAllText(original.ResourcePath, "swapped\n");
+            Check(!SimaticSdLogic.ParseDeclaration(File.ReadAllText(staged.DeclarationPath)).IsSafety && File.ReadAllText(staged.ResourcePath) == "user resources\n", "L2: replacing the user files after staging does not change the snapshot");
+            FakeCreateAccess api = Api(new FakePlc("PLC_1"));
+            LibrarySdCreateResult created = CreateFlow(api, staged, "type", null, null, false);
+            Check(created.Created && api.ReceivedSource.DirectoryPath == staged.DirectoryPath && api.ReceivedDeclaration == "PumpNew", "L2: TIA Portal reads the snapshot");
+            Check(Object.ReferenceEquals(staged.StageCopy(), staged), "L2: a snapshot is not copied again");
+        }
+        finally
+        {
+            staged.DeleteTemporary();
+        }
+        Check(!Directory.Exists(staged.DirectoryPath) && File.Exists(original.DeclarationPath) && File.Exists(original.ResourcePath), "L2: only the snapshot is deleted, the user files stay");
+        File.Delete(original.ResourcePath);
+        LibrarySdSource noResources = original.StageCopy();
+        Check(File.Exists(noResources.DeclarationPath) && !File.Exists(noResources.ResourcePath), "L2: a missing .s7res stays missing");
+        noResources.DeleteTemporary();
+        Throws<FileNotFoundException>(() => LibrarySdSource.FromFile(dir, "Missing").StageCopy(), "L2: a missing declaration is refused before staging", "Missing.s7dcl was not found");
+
+        // L3: library export publishes the document set as one unit.
+        string source = Path.Combine(dir, "export");
+        string target = Path.Combine(dir, "target");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(source, "Pump.s7dcl"), "new dcl");
+        File.WriteAllText(Path.Combine(source, "Pump.s7res"), "new res");
+        SeedLibraryTarget(target);
+        int[] calls = new int[1];
+        Throws<UnauthorizedAccessException>(() => Publish(source, target, "Pump", (temp, dest) =>
+        {
+            calls[0]++;
+            if (calls[0] == 2) throw new UnauthorizedAccessException("simulated locked " + dest);
+            if (File.Exists(dest)) File.Replace(temp, dest, null); else File.Move(temp, dest);
+        }, null), "L3a: the second replace fails", "simulated locked");
+        Check(File.ReadAllText(Path.Combine(target, "Pump.s7dcl")) == "old dcl" && File.ReadAllText(Path.Combine(target, "Pump.s7res")) == "old res", "L3a: both previous documents are restored");
+        Check(File.Exists(Path.Combine(target, "Pump.libinfo")) && File.Exists(Path.Combine(target, "Pump.libint")), "L3a: nothing is deleted after the failure");
+        Check(Directory.GetFiles(target).Length == 6, "L3a: no temporary or backup files are left (" + string.Join(", ", Directory.GetFiles(target).Select(Path.GetFileName).ToArray()) + ")");
+
+        File.Delete(Path.Combine(source, "Pump.s7res"));
+        SeedLibraryTarget(target);
+        List<string> removed = Publish(source, target, "Pump", null, null);
+        Check(File.ReadAllText(Path.Combine(target, "Pump.s7dcl")) == "new dcl", "L3b: the new declaration is written");
+        Check(!File.Exists(Path.Combine(target, "Pump.s7res")) && !File.Exists(Path.Combine(target, "Pump.libinfo")) && !File.Exists(Path.Combine(target, "Pump.libint")), "L3b: stale resources and version info files of the type are removed");
+        Check(removed.Count == 3, "L3b: three removals are reported");
+        Check(File.ReadAllText(Path.Combine(target, "Other.s7dcl")) == "other" && File.ReadAllText(Path.Combine(target, "notes.txt")) == "notes", "L3b: other files are not touched");
+
+        SeedLibraryTarget(target);
+        using (new FileStream(Path.Combine(target, "Pump.s7res"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Throws<IOException>(() => Publish(source, target, "Pump", null, null), "L3c: a locked stale .s7res fails the publish", "");
+        }
+        Check(File.ReadAllText(Path.Combine(target, "Pump.s7dcl")) == "old dcl" && File.ReadAllText(Path.Combine(target, "Pump.s7res")) == "old res", "L3c: the declaration is restored next to its old resources");
+        Check(File.Exists(Path.Combine(target, "Pump.libinfo")) && File.Exists(Path.Combine(target, "Pump.libint")) && Directory.GetFiles(target).Length == 6, "L3c: nothing else changed, no leftovers");
+
+        // L4: a failure message after many warnings is still found.
+        File.WriteAllText(Path.Combine(dir, "PumpNew.s7dcl"), "FUNCTION_BLOCK \"PumpNew\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
+        FakeCreateAccess noisy = Api(new FakePlc("PLC_1"));
+        for (int i = 0; i < 60; i++) noisy.TransferMessages.Add("Warning " + i + ": unused variable");
+        noisy.TransferMessages.Add("Syntax Error in line 3");
+        noisy.TransferSuccess = false;
+        Throws<InvalidOperationException>(() => CreateFlow(noisy, LibrarySdSource.FromFile(dir, "PumpNew"), "type", null, null, false), "L4: a syntax error after 60 warnings fails the call", "Syntax Error in line 3");
+
+        // L5: library writes need a transaction of the attached project; the delete preview needs none.
+        Check(SimaticSdLogic.CheckLibraryWriteTransaction("tool", false, false).Contains("only inside a TIA Portal project transaction"), "L5: no transaction, no write");
+        Check(SimaticSdLogic.CheckLibraryWriteTransaction("tool", true, false).Contains("does not belong to the attached project"), "L5: a transaction of another project, no write");
+        Check(SimaticSdLogic.CheckLibraryWriteTransaction("tool", true, true) == null, "L5: a transaction of the attached project allows the write");
+        var registry = new ToolRegistry();
+        bool previous = TiaManager.Instance.UseProjectTransactions;
+        try
+        {
+            foreach (bool useTransactions in new[] { true, false })
+            {
+                TiaManager.Instance.UseProjectTransactions = useTransactions;
+                string label = "L5 (useTransactions " + useTransactions + "): ";
+                string create = ExecuteText(registry, "tia_create_library_type_from_sd", "{\"mode\":\"type\",\"s7dcl_content\":\"FUNCTION_BLOCK \\\"ZZ_R3\\\"\\nBEGIN\\nEND_FUNCTION_BLOCK\\n\"}");
+                Check(create.Contains("only inside a TIA Portal project transaction"), label + "create is refused before anything runs (" + create + ")");
+                string delete = ExecuteText(registry, "tia_delete_library_type", "{\"type_name\":\"ZZ_R3\"}");
+                Check(delete.Contains("only inside a TIA Portal project transaction"), label + "a real delete is refused (" + delete + ")");
+                int before = TransactionRequests();
+                string preview = ExecuteText(registry, "tia_delete_library_type", "{\"type_name\":\"ZZ_R3\",\"dry_run\":true}");
+                Check(TransactionRequests() == before && !preview.Contains("only inside a TIA Portal project transaction"), label + "the delete preview requests no transaction and is not refused for it");
+            }
+        }
+        finally
+        {
+            TiaManager.Instance.UseProjectTransactions = previous;
+        }
+
+        // L6: one resolver for version numbers, used by production and the doubles.
+        var versions = new List<FakeVersion> { new FakeVersion("A", "1.0.0", false), new FakeVersion("B", "1.0.0", false), new FakeVersion("C", "2.0.0", false) };
+        Func<FakeVersion, Version> number = v => Version.Parse(v.Number);
+        Throws<ArgumentException>(() => LibrarySdFlow.ResolveVersionByNumber(versions, number, "ZZ_T", "1.0.0"), "L6: a shared number is refused", "2 versions numbered 1.0.0");
+        Check(LibrarySdFlow.ResolveVersionByNumber(versions, number, "ZZ_T", "V2.0.0").Id == "C", "L6: V2.0.0 resolves the one version");
+        Throws<ArgumentException>(() => LibrarySdFlow.ResolveVersionByNumber(versions, number, "ZZ_T", "3.0.0"), "L6: an unknown number is refused", "has no version 3.0.0");
+        Throws<ArgumentException>(() => LibrarySdFlow.ResolveVersionByNumber(versions, number, "ZZ_T", "x.y"), "L6: an invalid number is refused", "is not a version number");
+
+        Directory.Delete(dir, true);
+    }
+
+    private static string ExecuteText(ToolRegistry registry, string tool, string json)
+    {
+        using (JsonDocument document = JsonDocument.Parse(json))
+        {
+            CallToolResult result = registry.Execute(tool, document.RootElement.Clone());
+            return string.Join("\n", result.Content.Select(content => content.Text));
+        }
     }
 }

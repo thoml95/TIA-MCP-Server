@@ -70,18 +70,20 @@ namespace TiaOpennessMcp.Tia
                         }
                     }
 
-                    // Everything TIA Portal wrote into the own folder belongs to this export.
-                    IEnumerable<FileInfo> files = new DirectoryInfo(directory).GetFiles("*", SearchOption.AllDirectories);
-                    foreach (FileInfo file in files.OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase))
+                    // Everything TIA Portal wrote into the own folder belongs to this export. With output_directory the
+                    // whole document set is published as one unit (see PublishLibraryDocuments).
+                    List<FileInfo> files = new DirectoryInfo(directory).GetFiles("*", SearchOption.AllDirectories)
+                        .OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase).ToList();
+                    if (target != null && files.Count > 0)
+                    {
+                        List<string> removed = PublishLibraryDocuments(directory, target, baseName);
+                        foreach (string path in removed)
+                            result.Messages.Add($"Removed {Path.GetFileName(path)} from the previous export: the new export has no such document.");
+                    }
+                    foreach (FileInfo file in files)
                     {
                         string relative = file.FullName.Substring(directory.Length).TrimStart('\\', '/');
-                        string? written = null;
-                        if (target != null)
-                        {
-                            written = Path.Combine(target, relative);
-                            Directory.CreateDirectory(Path.GetDirectoryName(written)!);
-                            File.Copy(file.FullName, written, true);
-                        }
+                        string? written = target != null ? Path.Combine(target, relative) : null;
                         var document = new LibrarySdDocument
                         {
                             FileName = relative,
@@ -107,6 +109,40 @@ namespace TiaOpennessMcp.Tia
                     try { Directory.Delete(directory, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
             }
+        }
+
+        // The documents a library SD export manages next to each other: a previous file of these names that the new
+        // export does not write is stale (for example an .s7res after the last comment was removed).
+        internal static readonly string[] LibraryDocumentExtensions = { SdDeclarationExtension, SdResourceExtension, ".libinfo", ".libint" };
+
+        /// <summary>
+        /// Publishes the files of one library SD export (sourceDirectory, as TIA Portal wrote them) into target as one
+        /// unit: new contents go to temporary files and the previous files are backed up; when any replace or delete
+        /// fails, every document is restored and the error is rethrown, so a new declaration never stands next to old
+        /// resources. Previous managed documents of baseName (.s7dcl, .s7res, .libinfo, .libint) that the new export does not
+        /// contain are deleted in the same unit; other files in target are not touched. Returns the deleted paths.
+        /// replace and delete are test hooks (null: real file operations).
+        /// </summary>
+        internal static List<string> PublishLibraryDocuments(string sourceDirectory, string target, string baseName,
+            Action<string, string>? replace = null, Action<string>? delete = null)
+        {
+            string source = Path.GetFullPath(sourceDirectory);
+            var documents = new List<KeyValuePair<string, string>>();
+            var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FileInfo file in new DirectoryInfo(source).GetFiles("*", SearchOption.AllDirectories).OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase))
+            {
+                string relative = file.FullName.Substring(source.Length).TrimStart('\\', '/');
+                string written = Path.Combine(target, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(written)!);
+                documents.Add(new KeyValuePair<string, string>(written, File.ReadAllText(file.FullName)));
+                targets.Add(Path.GetFullPath(written));
+            }
+            var deletions = LibraryDocumentExtensions
+                .Select(ext => Path.GetFullPath(Path.Combine(target, baseName + ext)))
+                .Where(path => !targets.Contains(path) && File.Exists(path))
+                .ToList();
+            WriteSdDocumentsAtomically(documents, deletions, replace, delete);
+            return deletions;
         }
 
         // Explicit version number (any state), else the default version, else the highest released version, else the
@@ -155,11 +191,17 @@ namespace TiaOpennessMcp.Tia
             }
             else if (string.IsNullOrWhiteSpace(r.S7dclContent))
                 throw new ArgumentException("Pass s7dcl_content (with optional s7res_content) or directory and file_name.");
+            // Without a transaction of this project a late error (instance check, release) would leave the created or
+            // replaced version behind, so nothing is written.
+            string? transactionError = SimaticSdLogic.CheckLibraryWriteTransaction("tia_create_library_type_from_sd", IsInProjectTransaction, IsInProjectTransactionForCurrentProject);
+            if (transactionError != null)
+                throw new InvalidOperationException(transactionError);
 
             using (LibraryHandle handle = OpenLibrary("project"))
             {
                 // TIA Portal names the type after the declaration, not after the file; the file name only has to match.
-                LibrarySdSource source = fileSource ?? LibrarySdSource.Inline(r.S7dclContent!, r.S7resContent);
+                // Files are copied into a private snapshot first: the scan and CreateFromDocuments read the same bytes.
+                LibrarySdSource source = fileSource != null ? fileSource.StageCopy() : LibrarySdSource.Inline(r.S7dclContent!, r.S7resContent);
                 try
                 {
                     return LibrarySdFlow.Create(r, mode, cultures, releaseNumber, source, new OpennessLibrarySdCreate(this, handle));
@@ -197,6 +239,26 @@ namespace TiaOpennessMcp.Tia
             public object ResolveBlockGroup(object plc, string? groupPath) => ResolvePlcBlockGroup((PlcSoftware)plc, groupPath);
 
             public bool PlcHasObject(object plc, string name, bool isType) => Find((PlcSoftware)plc, name, isType) != null;
+
+            // A block is fail-safe by its programming language (F_LAD, F_FBD, F_SCL ...); a PLC data type has none, so its
+            // own SIMATIC SD declaration is classified (S7_Safety). An unreadable state is null.
+            public bool? PlcObjectSafety(object plc, string name, bool isType, out string? error)
+            {
+                error = null;
+                IEngineeringServiceProvider? found = Find((PlcSoftware)plc, name, isType);
+                if (found == null) return false;
+                if (found is PlcType type)
+                    return SimaticSdLogic.ClassifyExistingSafety(() => _manager.ReadSdDocuments(null, type).Declaration, out error);
+                try
+                {
+                    return ((PlcBlock)found).ProgrammingLanguage.ToString().StartsWith("F_", StringComparison.OrdinalIgnoreCase);
+                }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    error = ex.Message;
+                    return null;
+                }
+            }
 
             public object ResolveType(string? typeId, string? typeName) => ResolveLibraryType(_handle.Library, typeId, typeName);
 
@@ -243,8 +305,8 @@ namespace TiaOpennessMcp.Tia
                 LibraryTypeVersion? linked;
                 try { linked = instance.GetService<LibraryTypeInstanceInfo>()?.LibraryTypeVersion; }
                 catch (Exception ex) when (!(ex is OutOfMemoryException)) { return false; }
-                return linked != null && (linked.Equals(expected) ||
-                    (linked.TypeObject.Guid == expected.TypeObject.Guid && linked.VersionNumber == expected.VersionNumber));
+                // The version GUID identifies exactly this version; type GUID and number could match a duplicate.
+                return linked != null && (linked.Equals(expected) || linked.Guid == expected.Guid);
             }
 
             public void Release(object version, Version? number, string author, string comment)
@@ -261,20 +323,25 @@ namespace TiaOpennessMcp.Tia
                 : cultures == "activate" ? LibraryImportOptions.ActivateInactiveCultures
                 : LibraryImportOptions.None;
 
+            // Every message is kept: the failure scan must see a syntax error after many warnings. The result shows only
+            // the first ones.
             private static LibrarySdTransfer Transfer(TransferResultState state, TransferResultMessageComposition messages, LibraryTypeVersion? version)
             {
                 var transfer = new LibrarySdTransfer { State = state.ToString(), Success = state == TransferResultState.Success, Version = version };
                 foreach (TransferResultMessage message in messages)
-                {
                     if (!string.IsNullOrWhiteSpace(message.Message)) transfer.Messages.Add(message.Message.Trim());
-                    if (transfer.Messages.Count >= 50) break;
-                }
                 return transfer;
             }
         }
 
         public LibraryTypeDeleteResult DeleteLibraryType(string? typeId, string? typeName, string? version, bool dryRun, bool deleteTestInstance = false)
         {
+            if (!dryRun)
+            {
+                string? transactionError = SimaticSdLogic.CheckLibraryWriteTransaction("tia_delete_library_type", IsInProjectTransaction, IsInProjectTransactionForCurrentProject);
+                if (transactionError != null)
+                    throw new InvalidOperationException(transactionError);
+            }
             using (LibraryHandle handle = OpenLibrary("project"))
             {
                 LibraryType type = ResolveLibraryType(handle.Library, typeId, typeName);

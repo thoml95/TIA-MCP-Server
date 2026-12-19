@@ -24,7 +24,7 @@ namespace TiaOpennessMcp.Tools
                     schema.Properties["type_id"] = new ToolProperty { Type = "string", Description = "Library type ID (GUID) from tia_list_library_content. Preferred over type_name." };
                     schema.Properties["type_name"] = new ToolProperty { Type = "string", Description = "Exact library type name; refused when several types have this name." };
                     schema.Properties["version"] = new ToolProperty { Type = "string", Description = "Version number such as 1.0.2 (any state, also in work). Default: the default version, else the highest released version, else the highest version." };
-                    schema.Properties["output_directory"] = new ToolProperty { Type = "string", Description = "Optional fully qualified server-local folder for the files; created if missing. TIA Portal exports into a temporary folder first; existing files of the same name in output_directory are then replaced." };
+                    schema.Properties["output_directory"] = new ToolProperty { Type = "string", Description = "Optional fully qualified server-local folder for the files; created if missing. TIA Portal exports into a temporary folder first; the document set is then published as one unit: if any file cannot be replaced, all previous documents stay. A previous .s7dcl, .s7res, .libinfo or .libint of the type that the new export does not contain is removed; other files are not touched." };
                     schema.Properties["include_version_info"] = new ToolProperty { Type = "boolean", Description = "Also write the library version info file (LibraryExportOptions.WithLibraryVersionInfoFile). Default false.", Default = false };
                     schema.Properties["export_format"] = new ToolProperty { Type = "string", Description = "Optional export format name exactly as TIA Portal offers it (GetSupportedExportFormats). Default: the SIMATIC SD format." };
                 },
@@ -46,7 +46,9 @@ namespace TiaOpennessMcp.Tools
                 "(override replaces an existing in-work version). The documents are given inline (s7dcl_content, optional s7res_content) " +
                 "or as a server-local directory with file_name (the document name without extension), e.g. from tia_export_library_type_sd; the type is named after the declaration in the .s7dcl. " +
                 "release: true releases the new version (LibraryTypeVersion.Release, without releasing dependencies). " +
-                "OBs, DBs and fail-safe (S7_Safety) documents are refused. Global libraries are not written. Runs as one TIA Portal transaction: on an error nothing is kept.",
+                "OBs, DBs and fail-safe (S7_Safety) documents are refused; in mode 'version' an existing fail-safe PLC object of that name (or one whose safety status cannot be established) is not replaced. " +
+                "The documents are copied into a private snapshot first, so the checks and TIA Portal read the same files. Global libraries are not written. " +
+                "Writes only inside a TIA Portal project transaction of the attached project (config.json tia.useTransactions true, the default); without one it is refused before anything changes. On an error nothing is kept.",
                 schema =>
                 {
                     schema.Properties["mode"] = new ToolProperty { Type = "string", Description = "'type' (new library type) or 'version' (new version of an existing type).", Enum = new List<string> { "type", "version" } };
@@ -108,7 +110,7 @@ namespace TiaOpennessMcp.Tools
                 "When that version is the only one, TIA Portal removes the whole type and deletes the test instance in the PLC too; that is refused unless delete_test_instance is true. " +
                 "Otherwise refused when a version to delete has instances in a PLC of the project, is used by another type version, or has instances in master copies; " +
                 "delete those instances first (TIA Portal does not delete the test instance of an in-work version, so discard that version first). " +
-                "Global libraries are not written. dry_run only reports what would be done and what blocks it. Runs as one TIA Portal transaction.",
+                "Global libraries are not written. dry_run only reports what would be done and what blocks it and needs no transaction. A real delete writes only inside a TIA Portal project transaction of the attached project; without one it is refused.",
                 schema =>
                 {
                     schema.Properties["type_id"] = new ToolProperty { Type = "string", Description = "Library type ID (GUID) from tia_list_library_content. Preferred over type_name." };

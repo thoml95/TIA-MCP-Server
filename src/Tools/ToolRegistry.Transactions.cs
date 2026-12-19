@@ -75,11 +75,15 @@ namespace TiaOpennessMcp.Tools
         // same decision, so dispatcher and handler never disagree; an invalid value fails here, before any transaction.
         internal static readonly Dictionary<string, Func<JsonElement?, bool>> PreviewDecisions = new Dictionary<string, Func<JsonElement?, bool>>(StringComparer.OrdinalIgnoreCase)
         {
-            { "tia_import_sd_block", IsSdImportDryRun }
+            { "tia_import_sd_block", IsSdImportDryRun },
+            { "tia_delete_library_type", IsLibraryDeleteDryRun }
         };
 
         // tia_import_sd_block dry_run: missing means false, otherwise only a JSON boolean is accepted.
         internal static bool IsSdImportDryRun(JsonElement? args) => GetStrictBoolProp(args, "dry_run", false);
+
+        // tia_delete_library_type dry_run, read exactly as its handler reads it (strict, same error text).
+        internal static bool IsLibraryDeleteDryRun(JsonElement? args) => GetNullableBoolProp(args, "dry_run") ?? false;
 
         private readonly bool _wrapProjectMutations;
 

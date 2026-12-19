@@ -2629,7 +2629,12 @@ The three SIMATIC SD library tools work with the project library only (no `libra
 - TIA Portal V21 refuses type versions of a global library ("Cannot export a version of a type in the global
   library"); copy the type into the project library first. Serialized, not wrapped in a transaction.
 - TIA Portal refuses to export over existing files ("already exists"), so the export always goes into an own
-  temporary folder; with `output_directory` the files are then copied there and replace files of the same name.
+  temporary folder; with `output_directory` the document set is then published as one unit: new contents go to
+  temporary files and the previous files are backed up, so when any file cannot be replaced (for example a locked
+  `.s7res`) all previous documents are restored and the error is reported; a new declaration never stands next to
+  old resources. A previous `<type>.s7dcl`, `.s7res`, `.libinfo` or `.libint` that the new export does not contain
+  (for example an `.s7res` after the last comment was removed) is deleted in the same unit and listed in `Messages`;
+  other files in the folder are not touched.
 - An explicit `version` that two versions of the type share is refused instead of picking one of them.
 
 ### `tia_create_library_type_from_sd`
@@ -2648,7 +2653,13 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   is in work), `plc_name`, `group_path` (group of the test instance), `inactive_cultures` (`fail`, `skip`,
   `activate`), `release` (default `false`), `release_version`, `author`, `comment`.
 - The type is named after the declaration in the `.s7dcl`; TIA Portal assigns a new type GUID. OBs, DBs and
-  documents with the `S7_Safety` pragma are refused.
+  documents with the `S7_Safety` pragma are refused. With `mode: "version"` the PLC object of that name (the test
+  instance that the new version replaces) is checked too: an F-block (`F_` language), a PLC data type whose own
+  SIMATIC SD declaration is fail-safe, or an object whose safety status cannot be established is not replaced.
+- Writes only inside a TIA Portal project transaction of the attached project (`"useTransactions": true`, the
+  default). Without one, or when the open transaction belongs to another project, the call is refused before
+  anything is created, because a late failure (test instance check, release) could otherwise leave a created or
+  replaced version behind.
 - `plc_name` is required when the project has several PLCs: the PLC that gets the test instance is never chosen by
   device order. An unknown or ambiguous name is refused before anything is created.
 - `release_version` is checked before anything is created (`1.0.0`, `V1.0.0`, `v1.0.0`; spaces are ignored), so an
@@ -2660,8 +2671,12 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   import did not work (`Syntax Error`, `Import failed …`, `The instance could not be generated.`; V21 can return
   them with state `Warning` and still create a broken version) or when the PLC has no test instance of the new
   version. Exporting such a broken version made TIA Portal V21 terminate in a live test, so it is never kept.
-- Directory and `file_name` are turned into one document source (directory, base name, `.s7dcl` and `.s7res` path)
-  that the existence check, the declaration scan and `CreateFromDocuments` all use. A missing `.s7res` is allowed.
+- Directory and `file_name` are turned into one document source (directory, base name, `.s7dcl` and `.s7res` path).
+  Its files are copied into a private temporary snapshot first; the declaration scan and `CreateFromDocuments` both
+  read that snapshot, so a file replaced in the folder after the scan never reaches TIA Portal. A missing `.s7res` is
+  allowed.
+- All of TIA Portal's messages are scanned for the failure markers; `Messages` shows the
+  first 50. The test instance must be linked to exactly the new version (compared by version GUID).
 - **Returns:** `Created`, `Library`, `Mode`, `Released`, `PlcName`, `InstanceName`, `InstanceGroupPath`, `TypeName`,
   `TypeId`, `Version`, `VersionState`, `State`, `Messages`. Runs in a project transaction.
 
@@ -2676,6 +2691,8 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   `type_name`, `version`, `delete_test_instance` (default `false`), `dry_run` (default `false`; must be a JSON
   boolean: `"true"`, `1`, `null`, arrays and objects are rejected before anything runs). A `version` number that
   two versions share is refused instead of deleting one of them.
+- `dry_run: true` is decided before the dispatcher opens a transaction and needs none. A real delete writes only
+  inside a TIA Portal project transaction of the attached project; without one it is refused before anything changes.
 - **Returns:** `Deleted`, `DryRun`, `Action` (`delete`, `discard`), `TypeName`, `TypeId`, `Scope` (`type`,
   `version`), `Versions`, `Blockers`. Runs in a project transaction.
 - TIA Portal does not delete the test instance of an in-work version with `Delete()` and shows a modal dialog

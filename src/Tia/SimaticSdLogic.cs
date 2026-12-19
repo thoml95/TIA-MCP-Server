@@ -463,6 +463,20 @@ namespace TiaOpennessMcp.Tia
             return new[] { source.DeclarationPath, source.ResourcePath };
         }
 
+        /// <summary>
+        /// Null when a library write may start, else the reason it is refused: creating, replacing, releasing or deleting
+        /// library type versions is only undone on failure inside a TIA Portal project transaction of the attached project.
+        /// </summary>
+        public static string? CheckLibraryWriteTransaction(string tool, bool inProjectTransaction, bool transactionForThisProject)
+        {
+            if (!inProjectTransaction)
+                return $"{tool} changes the project library only inside a TIA Portal project transaction, so that a failed step leaves the library unchanged. " +
+                       "No transaction is active: attach to TIA Portal with tia_connect and keep \"useTransactions\": true in the \"tia\" section of config.json. Nothing was changed.";
+            if (!transactionForThisProject)
+                return $"The open TIA Portal project transaction does not belong to the attached project, so {tool} refuses to write. Nothing was changed.";
+            return null;
+        }
+
         private static readonly string[] LibraryImportFailureMarkers =
         {
             "import failed", "could not be generated", "syntax error", "import fehlgeschlagen", "konnte nicht erzeugt", "syntaxfehler"
