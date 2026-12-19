@@ -14,9 +14,9 @@ namespace TiaOpennessMcp.Tia
     // reconstructing SCL from the SimaticML token tree.
     public partial class TiaManager
     {
-        internal static readonly string[] BlockCodeFormats = { "auto", "source", "xml" };
+        internal static readonly string[] BlockCodeFormats = { "auto", "source", "xml", "sd" };
 
-        // Returns "auto", "source" or "xml". "scl" is accepted as an alias of "source".
+        // Returns "auto", "source", "xml" or "sd". "scl" is accepted as an alias of "source", "s7dcl" and "simatic_sd" of "sd".
         internal static string NormalizeBlockCodeFormatRequest(string? format)
         {
             if (format == null || format.Trim().Length == 0)
@@ -25,6 +25,8 @@ namespace TiaOpennessMcp.Tia
             string value = format.Trim().ToLowerInvariant();
             if (value == "scl")
                 return "source";
+            if (value == "s7dcl" || value == "simatic_sd" || value == "simaticsd")
+                return "sd";
             if (Array.IndexOf(BlockCodeFormats, value) >= 0)
                 return value;
 
@@ -39,6 +41,25 @@ namespace TiaOpennessMcp.Tia
             if (normalized != "auto")
                 return normalized;
             return SourceExtensionFor(programmingLanguage) != null ? "source" : "xml";
+        }
+
+        // Null unless the language is known to be outside SIMATIC SD. V21 exports LAD, FBD, SCL, mixed-language blocks,
+        // data blocks and PLC data types; STL and GRAPH are not part of the format and are rejected before calling
+        // TIA Portal. Any other language is left to TIA Portal, which reports its own error.
+        internal static string? SimaticSdUnsupportedReason(string? programmingLanguage)
+        {
+            switch ((programmingLanguage ?? "").Trim().ToUpperInvariant())
+            {
+                case "STL":
+                case "F_STL":
+                    return $"SIMATIC SD in TIA Portal V21 supports LAD, FBD, SCL, data blocks and PLC data types, not {programmingLanguage}; use format 'source' or 'xml'";
+                case "GRAPH":
+                case "F_GRAPH":
+                    // TIA Portal generates no source text for GRAPH either, so only SimaticML remains.
+                    return $"SIMATIC SD in TIA Portal V21 supports LAD, FBD, SCL, data blocks and PLC data types, not {programmingLanguage}; use format 'xml'";
+                default:
+                    return null;
+            }
         }
 
         // ProgrammingLanguage reported for a PLC data type (PlcType has no ProgrammingLanguage property).

@@ -278,10 +278,12 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | :--- | :---: | :---: | :---: | :--- |
   | `block_name` | string | **Yes** | — | Block name, or UDT name (e.g. `"FB_MixingLine"`, `"UDT_Motor"`). |
   | `plc_name` | string | No | null | Target PLC name. |
-  | `format` | string | No | `"auto"` | `"auto"`, `"source"` (fails instead of falling back to SimaticML) or `"xml"` (always SimaticML). `"scl"` is accepted as an alias of `"source"`. |
+  | `format` | string | No | `"auto"` | `"auto"`, `"source"` (fails instead of falling back to SimaticML), `"xml"` (always SimaticML) or `"sd"` (SIMATIC SD, fails instead of falling back). `"scl"` is accepted as an alias of `"source"`, `"s7dcl"` and `"simatic_sd"` as aliases of `"sd"`. |
   | `include_xml` | boolean | No | `false` | Also return SimaticML in `XmlContent` when source text is returned. A failed SimaticML export is then reported in `Warnings` instead of failing the call. |
-  | `with_dependencies` | boolean | No | `false` | Generate the source together with the blocks and types it depends on. |
-- **Result fields:** `Name`, `Number`, `BlockType`, `ProgrammingLanguage`, `Format` (`source` or `xml`), `Source`, `SourceFileExtension` (`.scl`, `.awl`, `.db` or `.udt`), `IsKnowHowProtected`, `XmlContent` (only with `format: "xml"`, `include_xml: true` or the fallback), `Warnings`, and `ExtractedScl`.
+  | `with_dependencies` | boolean | No | `false` | Generate the source together with the blocks and types it depends on. Not supported with `format: "sd"`: the call is rejected before TIA Portal is called, because SIMATIC SD exports exactly one object per call (request each dependency separately or use `tia_export_project_files` with `block_format: "sd"`). |
+- **Result fields:** `Name`, `Number`, `BlockType`, `ProgrammingLanguage`, `Format` (`source`, `xml` or `sd`), `Source`, `SourceFileExtension` (`.scl`, `.awl`, `.db`, `.udt` or `.s7dcl`), `IsKnowHowProtected`, `XmlContent` (only with `format: "xml"`, `include_xml: true` or the fallback), `SdResources` (only with `format: "sd"` when TIA Portal wrote a `.s7res`), `Warnings`, and `ExtractedScl`.
+- **SIMATIC SD (`format: "sd"`):** uses `PlcBlock.ExportAsDocuments` / `PlcType.ExportAsDocuments` (TIA Portal V21). `Source` holds the `.s7dcl` document (code, interface and properties; LAD/FBD in the V21 text syntax, SCL in SCL syntax), `SdResources` the `.s7res` YAML with the multilingual comments. Supported: LAD, FBD, SCL, mixed-language blocks, DBs and UDTs. STL and GRAPH blocks and know-how protected objects are rejected before TIA Portal is called (GRAPH with a hint to `xml`, because TIA Portal generates no source for GRAPH). `PartialSuccess` and TIA Portal messages are listed in `Warnings`. SIMATIC SD does not carry the OB type and number, the IEC check, alarms, supervisions and some block attributes, so use it for reading and diffs, not as a backup.
+- **V21 / V21.1:** the calls belong to the V21 Openness API, which V21.1 also uses, so the same build runs on both (tested live on V21.0). V21.1 adds an `S7_MLC`/`S7_Comment` pragma pair per comment and puts reference-language comments into the `.s7dcl`, so the same block gives a different `.s7dcl` on V21.0 and V21.1.
 - **UDTs:** a UDT result has `BlockType` `"PlcType"`, `ProgrammingLanguage` `"UDT"` and `Number` 0.
 - **Re-import:** only the source of a single SCL block generated without `with_dependencies` can be edited and passed to `tia_import_scl_block`. STL (`.awl`) and UDT (`.udt`) source and output with dependencies cannot.
 - **Changed in v2.14.0:** before, the tool always returned `XmlContent` and an `ExtractedScl` built from the XML. Callers that read `XmlContent` must now pass `format: "xml"` or `include_xml: true`. `ExtractedScl` is deprecated: it is a copy of `Source` for SCL blocks and will be removed in a later release.
@@ -2234,7 +2236,8 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
   restored but the IO system assignment is not; run `tia_connect_to_io_system` afterwards.
 
 ### `tia_export_project_files`
-- **Parameters:** `output_directory` (required); `plc_name`; `include_hardware`, `include_scl`, `remove_stale` (all default `true`).
+- **Parameters:** `output_directory` (required); `plc_name`; `include_hardware`, `include_scl`, `remove_stale` (all default `true`);
+  `block_format` (`simaticml` default, `sd` or `both`).
 - Layout:
   ```
   tia-export.json                      sorted file list and errors, no timestamps
@@ -2244,12 +2247,45 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
   plc/<PLC>/tags/<group>/<name>.xml    PLC tag tables
   plc/<PLC>/watch|force/<group>/<name>.xml
   ```
+- `block_format: "sd"` writes blocks and UDTs as SIMATIC SD (`<name>.s7dcl`, plus `<name>.s7res` when the object has
+  multilingual comments) instead of `.xml`; `"both"` writes both. STL and GRAPH blocks are not part of SIMATIC SD:
+  they keep their `.xml` and are listed in `Warnings`, as are TIA Portal messages of a `PartialSuccess` export.
+  SIMATIC SD is not lossless (OB type, IEC check, alarms, some attributes), so keep `simaticml` or `both` for a
+  restorable export. Tag, watch and force tables are always SimaticML. V21.1 writes extra comment pragmas into the
+  `.s7dcl`, so the first SD export after an upgrade from V21.0 changes every SD file once.
+  The `.s7dcl` and `.s7res` of one object are written as a pair: new contents go to temporary files first and the
+  previous files are backed up, so when replacing the second file fails (for example a read-only file) the first is
+  restored, the error is listed in `Errors` and neither file is counted as changed. If the restore fails too, the error
+  names the affected paths and the `.bak-*` backup is kept next to the file. Backups are own copies with the
+  read-only flag cleared, so they are removed after a successful restore; the original keeps its attributes.
+  When an object loses its last comment, its previous `.s7res` is deleted in the same unit, but only with
+  `remove_stale` and only when the previous `tia-export.json` lists it (a same-named file the tool did not write
+  stays). If that delete fails, both previous files are restored, the error is listed in `Errors`, nothing of that
+  object is counted and its manifest entries are kept.
 - Deterministic: the SimaticML `DocumentInfo/Created` stamp and the AML `LastWritingDateTime` are removed, and the
   random AML element IDs are replaced by name-based GUIDs (references rewritten), so re-exporting an unchanged
   project changes no file. Normalised files still import (verified with `tia_import_block` and `tia_import_aml`).
 - Files are written only when their content changes; files of deleted objects listed in the previous
   `tia-export.json` are removed (`remove_stale`). Inconsistent or know-how protected blocks are reported in
-  `Errors` and keep their previous file; compile first.
+  `Errors` and keep their previous file; compile first (know-how protected blocks cannot be exported at all). A stale
+  file that cannot be deleted is listed in `Errors` and stays in the manifest.
+  Every object (and the watch/force table group as a whole) registers the files it would write: when its export
+  fails at any point, also before Openness returned anything, those previous files and manifest entries stay.
+  Paths are compared case-insensitively, so a case-only rename (`Pump` to `PUMP`) never deletes the new files.
+- Manifest safety: a `tia-export.json` that is not a JSON object with a `files` array is replaced and no stale file is
+  removed in that run (warning); so is one whose text cannot be decoded. Only canonical relative entries are managed:
+  an entry outside the export folder, with invalid characters, an empty segment (`a//b`), a segment with a trailing
+  dot or space, or a segment in 8.3 short-name form (`PRODUC~1`, `PUMP~12.S7D`; a long name such as
+  `FB_Pump~1_backup` is normal) is ignored (warning), so two spellings never name one file. The same rule applies to
+  the paths the export writes: an object or group whose name has the 8.3 short-name form (base name of at most 8
+  characters, so `MOTOR1~12` is a long name) is not written (error); rename it. In that run no stale file is
+  removed (warning), because the object's previous files under its old long name cannot be told apart. The manifest is decoded strictly as UTF-8. Nothing is written or deleted through a
+  junction or symbolic link below the export folder: a stale file behind one is kept (warning), an object whose path
+  runs through one, or whose file is itself a symbolic link, is an error and keeps its previous files.
+  The export is serialized with other changes and project switches, so two exports never interleave.
+  If the previous manifest cannot be read (locked), nothing is removed and the manifest is not rewritten (error). The
+  manifest is published through a temporary file; if it cannot be replaced (for example read-only), the old manifest
+  stays unchanged, the error is listed and the written files stay counted.
 
 ### `tia_archive_project`
 - **Parameters:** `target_directory` (required); `file_name` (default `<project>_<yyyyMMdd_HHmm>.zap21`);
@@ -2683,6 +2719,6 @@ project texts (not allowed inside a transaction), `tia_import_scl_block` (may co
 tools that already open their own transaction (`hmi_import_json`, `hmi_patch_json`, `hmi_set_event_script`, …).
 The library tools `tia_instantiate_library_type`, `tia_instantiate_master_copy` and `tia_update_project_from_library`
 open their own transaction after opening a global library; `tia_create_watch_table` and `tia_set_watch_table_rows`
-open theirs after exporting the current rows. The VCI tools and `tia_styleguide_*` are serialized but not wrapped.
+open theirs after exporting the current rows. The VCI tools, `tia_export_project_files` and `tia_styleguide_*` are serialized but not wrapped.
 
 Switch it off with `"useTransactions": false` in the `tia` section of `config.json`.

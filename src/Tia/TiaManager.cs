@@ -334,7 +334,10 @@ namespace TiaOpennessMcp.Tia
             return list;
         }
 
-        private void WalkAllPlcs(Action<Device, DeviceItem, PlcSoftware> callback)
+        private void WalkAllPlcs(Action<Device, DeviceItem, PlcSoftware> callback) => WalkAllPlcs(_project!, callback);
+
+        // Enumerates the PLCs of the given project (a caller that captured its project keeps using it).
+        private static void WalkAllPlcs(Project project, Action<Device, DeviceItem, PlcSoftware> callback)
         {
             void InspectDevice(Device dev)
             {
@@ -357,7 +360,7 @@ namespace TiaOpennessMcp.Tia
                 }
             }
 
-            foreach (Device dev in _project!.Devices)
+            foreach (Device dev in project.Devices)
                 InspectDevice(dev);
 
             void WalkGroup(DeviceUserGroup grp)
@@ -368,7 +371,7 @@ namespace TiaOpennessMcp.Tia
                     WalkGroup(sub);
             }
 
-            foreach (DeviceUserGroup grp in _project.DeviceGroups)
+            foreach (DeviceUserGroup grp in project.DeviceGroups)
                 WalkGroup(grp);
         }
 
@@ -508,8 +511,12 @@ namespace TiaOpennessMcp.Tia
             bool includeXml = false,
             bool withDependencies = false)
         {
-            var plc = FindPlc(plcName);
             string requested = NormalizeBlockCodeFormatRequest(format);
+            // Validated before TIA Portal is touched: SIMATIC SD cannot carry dependencies.
+            string? dependencyError = SimaticSdDependencyError(requested, withDependencies);
+            if (dependencyError != null)
+                throw new ArgumentException(dependencyError);
+            var plc = FindPlc(plcName);
             // Blocks first; a PLC data type (UDT) of that name is used only when no block matches.
             PlcBlock? targetBlock = ResolveBlockForCode(plc, blockName);
             PlcType? targetType = targetBlock == null ? ResolveTypeForCode(plc, blockName) : null;
@@ -531,7 +538,24 @@ namespace TiaOpennessMcp.Tia
                 IsKnowHowProtected = isProtected
             };
 
-            if (resolved == "source")
+            if (resolved == "sd")
+            {
+                string? unsupported = SimaticSdUnsupportedReason(language);
+                if (unsupported != null)
+                    throw new InvalidOperationException($"'{targetName}': {unsupported}.");
+                if (isProtected)
+                    throw new InvalidOperationException($"'{targetName}' is know-how protected; SIMATIC SD cannot export know-how protected objects.");
+                SimaticSdExport sd = ExportSimaticSd(targetBlock, targetType);
+                result.Format = "sd";
+                result.Source = sd.Declaration;
+                result.SourceFileExtension = SdDeclarationExtension;
+                result.SdResources = sd.Resources;
+                if (sd.State != "Success")
+                    result.Warnings.Add($"SIMATIC SD export state: {sd.State}.");
+                foreach (string message in sd.Messages)
+                    result.Warnings.Add("SIMATIC SD: " + message);
+            }
+            else if (resolved == "source")
             {
                 string? sourceError = TryGenerateBlockSource(plc, target, targetName, language, isProtected, withDependencies,
                     out string? source, out string? extension);
@@ -1531,7 +1555,7 @@ namespace TiaOpennessMcp.Tia
         public string BlockType { get; set; } = "";
         public string ProgrammingLanguage { get; set; } = "";
         public bool IsKnowHowProtected { get; set; }
-        // "source" (TIA-generated source text) or "xml" (SimaticML only).
+        // "source" (TIA-generated source text), "xml" (SimaticML only) or "sd" (SIMATIC SD .s7dcl in Source).
         public string Format { get; set; } = "";
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? SourceFileExtension { get; set; }
@@ -1542,6 +1566,9 @@ namespace TiaOpennessMcp.Tia
         // Deprecated alias of Source for SCL blocks; kept for one release.
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? ExtractedScl { get; set; }
+        // Format "sd" only: the .s7res document (YAML, multilingual comments); null when TIA Portal wrote none.
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? SdResources { get; set; }
         public List<string> Warnings { get; set; } = new List<string>();
     }
 

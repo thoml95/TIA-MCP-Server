@@ -241,13 +241,16 @@ namespace TiaOpennessMcp.Tools
             Register("tia_export_project_files",
                 "Export the project to a folder for version control: per PLC all blocks (SimaticML .xml, plus .scl source for SCL blocks), UDTs, PLC tag tables, watch and force tables, and the hardware as AML. " +
                 "Layout: plc/<PLC>/{blocks,types,tags,watch,force}/<group path>/<name>.xml, hardware/project.aml, tia-export.json (sorted file list, no timestamps). " +
-                "Unchanged files are left untouched and files of deleted objects are removed (remove_stale), so Git diffs stay small. Inconsistent or know-how protected blocks are reported as errors.",
+                "Unchanged files are left untouched and files of deleted objects are removed (remove_stale), so Git diffs stay small. Inconsistent or know-how protected blocks are reported as errors. " +
+                "block_format 'sd' writes blocks and UDTs as SIMATIC SD (<name>.s7dcl, plus <name>.s7res when the object has multilingual comments) instead of SimaticML; 'both' writes both. " +
+                "SIMATIC SD (TIA Portal V21) covers LAD, FBD, SCL, DBs and UDTs, not STL or GRAPH (those keep their .xml and are listed in Warnings) and is not lossless, so keep 'simaticml' or 'both' for a restorable export.",
                 schema =>
                 {
                     schema.Properties["output_directory"] = new ToolProperty { Type = "string", Description = "Folder to export into (created if missing), e.g. the 'tia-export' folder of the project repository." };
                     schema.Properties["plc_name"] = new ToolProperty { Type = "string", Description = "Optional PLC software name; omit for all PLCs." };
                     schema.Properties["include_hardware"] = new ToolProperty { Type = "boolean", Description = "Also export hardware/project.aml (default: true).", Default = true };
                     schema.Properties["include_scl"] = new ToolProperty { Type = "boolean", Description = "Also write .scl sources for SCL blocks (default: true).", Default = true };
+                    schema.Properties["block_format"] = new ToolProperty { Type = "string", Description = "File format for blocks and UDTs: 'simaticml' (default, .xml), 'sd' (SIMATIC SD .s7dcl/.s7res) or 'both'. Tag, watch and force tables are always SimaticML.", Enum = new List<string> { "simaticml", "sd", "both" }, Default = "simaticml" };
                     schema.Properties["remove_stale"] = new ToolProperty { Type = "boolean", Description = "Delete files listed in the previous tia-export.json that were not exported now (default: true).", Default = true };
                     schema.Required = new List<string> { "output_directory" };
                 },
@@ -258,7 +261,8 @@ namespace TiaOpennessMcp.Tools
                         GetStringProp(args, "plc_name"),
                         GetBoolProp(args, "include_hardware", true),
                         GetBoolProp(args, "include_scl", true),
-                        GetBoolProp(args, "remove_stale", true));
+                        GetBoolProp(args, "remove_stale", true),
+                        GetStringProp(args, "block_format"));
                     return CallToolResult.Json(result, isError: !result.Success);
                 });
 
