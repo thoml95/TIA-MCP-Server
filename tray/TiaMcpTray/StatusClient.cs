@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
@@ -145,8 +147,23 @@ namespace TiaMcpTray
         {
             try
             {
-                using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+                // A refused connection takes Windows about 2 s per address (localhost = ::1 and 127.0.0.1),
+                // which would run into the HTTP timeout and read as "busy". Probe the port first and send
+                // the request to the address that answered, with the original Host header for HttpListener.
+                var target = new Uri(url);
+                IPAddress listening = await ProbeAsync(target).ConfigureAwait(false);
+                if (listening == null)
                 {
+                    return new StatusSnapshot { Outcome = PollOutcome.Unreachable, Error = $"Nothing is listening on port {target.Port}" };
+                }
+                var direct = new UriBuilder(target)
+                {
+                    Host = listening.AddressFamily == AddressFamily.InterNetworkV6 ? "[" + listening + "]" : listening.ToString()
+                };
+
+                using (var request = new HttpRequestMessage(HttpMethod.Get, direct.Uri))
+                {
+                    request.Headers.Host = target.Authority;
                     if (!string.IsNullOrEmpty(token))
                     {
                         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -184,6 +201,61 @@ namespace TiaMcpTray
             catch (Exception ex)
             {
                 return new StatusSnapshot { Outcome = PollOutcome.Unreachable, Error = ex.Message };
+            }
+        }
+
+        /// <summary>The first address of the URL's host that accepts a TCP connection within 1.5 s, or null.</summary>
+        private static async Task<IPAddress> ProbeAsync(Uri target)
+        {
+            IPAddress[] addresses;
+            if (target.IsLoopback && string.Equals(target.Host, "localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                addresses = new[] { IPAddress.Loopback, IPAddress.IPv6Loopback };
+            }
+            else if (IPAddress.TryParse(target.DnsSafeHost, out IPAddress literal))
+            {
+                addresses = new[] { literal };
+            }
+            else
+            {
+                addresses = await Dns.GetHostAddressesAsync(target.DnsSafeHost).ConfigureAwait(false);
+            }
+
+            var pending = new List<Task<IPAddress>>();
+            foreach (IPAddress address in addresses)
+            {
+                pending.Add(TryConnectAsync(address, target.Port));
+            }
+            var deadline = Task.Delay(1500);
+            while (pending.Count > 0)
+            {
+                Task finished = await Task.WhenAny(pending.Cast<Task>().Concat(new[] { deadline })).ConfigureAwait(false);
+                if (finished == deadline) return null;
+                var attempt = (Task<IPAddress>)finished;
+                pending.Remove(attempt);
+                if (attempt.Result != null) return attempt.Result;
+            }
+            return null;
+        }
+
+        private static async Task<IPAddress> TryConnectAsync(IPAddress address, int port)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                var connect = Task.Factory.FromAsync(socket.BeginConnect, socket.EndConnect, new IPEndPoint(address, port), null);
+                if (await Task.WhenAny(connect, Task.Delay(1500)).ConfigureAwait(false) != connect) return null;
+                await connect.ConfigureAwait(false);
+                return address;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                // Closing also ends a connect that is still pending; its task then faults unobserved, which is harmless.
+                try { socket.Close(); } catch { }
             }
         }
 
