@@ -853,6 +853,30 @@ internal static class PlcMetaTests
                 File.Delete(linkTarget);
             }
 
+            // M5b. The step fails before it reaches Target (an Openness error for an inconsistent object in a group renamed
+            //      to PRODUC~1), and a skipped object only registers Keep: cleanup is suspended all the same. Another
+            //      object that drops its .s7res in that run removes it and its manifest entry.
+            ClearDir(root);
+            ProjectExportBook seedEarly = new ProjectExportBook(root, true);
+            seedEarly.Try("SIMATIC SD block FB_X", () => seedEarly.RecordSd(longBase, "FB_X", "x v0", "x res0", null, null, null), null);
+            RecordPump(seedEarly, "dcl v1", "res v1", null, null);
+            RecordOther(seedEarly, "other v1");
+            Check(seedEarly.Finish("Projekt1").Success, "M5b: seed with group Production");
+            ProjectExportBook early5 = new ProjectExportBook(root, true);
+            early5.Try("SIMATIC SD block FB_X", () => { throw new InvalidOperationException("Openness: block is inconsistent"); }, null,
+                shortBase + ".s7dcl", shortBase + ".s7res");
+            RecordPump(early5, "dcl v1", null, null, null);
+            RecordOther(early5, "other v1");
+            report = early5.Finish("Projekt1");
+            Check(File.ReadAllText(longDcl) == "x v0" && ManifestFiles(root).Contains(longBase + ".s7dcl"), "M5b: an early failure keeps the previous long-name export");
+            Check(!File.Exists(PumpFile(root, ".s7res")) && report.Removed.Count == 1 && !ManifestFiles(root).Contains(PumpBase + ".s7res"), "M5b: the dropped .s7res is removed and not listed again");
+            ProjectExportBook keepOnly = new ProjectExportBook(root, true);
+            keepOnly.Keep(shortBase + ".s7dcl");
+            RecordPump(keepOnly, "dcl v1", null, null, null);
+            RecordOther(keepOnly, "other v1");
+            report = keepOnly.Finish("Projekt1");
+            Check(File.Exists(longDcl) && report.Removed.Count == 0 && report.Warnings.Any(w => w.Contains("No stale files are removed")), "M5b: Keep with a short-name path suspends cleanup too");
+
             // M6. A long file name containing ~1 is managed: its stale file is removed.
             ClearDir(root);
             SeedExport(root, true);
