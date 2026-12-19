@@ -2269,6 +2269,14 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
   `tia-export.json` are removed (`remove_stale`). Inconsistent or know-how protected blocks are reported in
   `Errors` and keep their previous file; compile first (know-how protected blocks cannot be exported at all). A stale
   file that cannot be deleted is listed in `Errors` and stays in the manifest.
+  Every object (and the watch/force table group as a whole) registers the files it would write: when its export
+  fails at any point, also before Openness returned anything, those previous files and manifest entries stay.
+  Paths are compared case-insensitively, so a case-only rename (`Pump` to `PUMP`) never deletes the new files.
+- Manifest safety: a `tia-export.json` that is not a JSON object with a `files` array is replaced and no stale file is
+  removed in that run (warning). Entries outside the export folder or with invalid characters are ignored (warning).
+  If the previous manifest cannot be read (locked), nothing is removed and the manifest is not rewritten (error). The
+  manifest is published through a temporary file; if it cannot be replaced (for example read-only), the old manifest
+  stays unchanged, the error is listed and the written files stay counted.
 
 ### `tia_archive_project`
 - **Parameters:** `target_directory` (required); `file_name` (default `<project>_<yyyyMMdd_HHmm>.zap21`);
