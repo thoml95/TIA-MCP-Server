@@ -1,6 +1,6 @@
 {
   "name": "tia_get_block_code",
-  "description": "Read the code of a PLC block. By default (format \u0027auto\u0027) SCL, STL and DB blocks return the source text TIA Portal generates (Source, file extension .scl/.awl/.db) without SimaticML; other languages (LAD, FBD, GRAPH) and blocks whose source cannot be generated return SimaticML in XmlContent, with the reason in Warnings. format \u0027xml\u0027 always returns SimaticML; format \u0027source\u0027 fails instead of falling back. Source generation can fail while TIA Portal is online with the PLC. When no block has the name, a PLC data type (UDT) of that name is used (BlockType \u0027PlcType\u0027, ProgrammingLanguage \u0027UDT\u0027, source extension .udt). The source of a single SCL block (without dependencies) can be edited and passed to tia_import_scl_block. ExtractedScl is a deprecated copy of Source for SCL blocks. With include_xml, a failing SimaticML export is reported in Warnings instead of failing the call.",
+  "description": "Read the code of a PLC block. By default (format \u0027auto\u0027) SCL, STL and DB blocks return the source text TIA Portal generates (Source, file extension .scl/.awl/.db) without SimaticML; other languages (LAD, FBD, GRAPH) and blocks whose source cannot be generated return SimaticML in XmlContent, with the reason in Warnings. format \u0027xml\u0027 always returns SimaticML; format \u0027source\u0027 fails instead of falling back. Source generation can fail while TIA Portal is online with the PLC. format \u0027sd\u0027 returns the SIMATIC SD document (TIA Portal V21: LAD, FBD, SCL, mixed-language blocks, DBs and PLC data types; not STL or GRAPH): the .s7dcl text in Source (SourceFileExtension .s7dcl) and the .s7res YAML with multilingual comments in SdResources. SIMATIC SD is far smaller than SimaticML for LAD/FBD but not lossless (OB type, IEC check, alarms and some block attributes are not part of it), so it is for reading and diffs. When no block has the name, a PLC data type (UDT) of that name is used (BlockType \u0027PlcType\u0027, ProgrammingLanguage \u0027UDT\u0027, source extension .udt). The source of a single SCL block (without dependencies) can be edited and passed to tia_import_scl_block. ExtractedScl is a deprecated copy of Source for SCL blocks. With include_xml, a failing SimaticML export is reported in Warnings instead of failing the call.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -14,11 +14,12 @@
       },
       "format": {
         "type": "string",
-        "description": "\u0027auto\u0027 (default): generated source for SCL/STL/DB blocks and PLC data types, SimaticML otherwise or when generation fails. \u0027source\u0027: generated source only, fails if not possible. \u0027xml\u0027: SimaticML only.",
+        "description": "\u0027auto\u0027 (default): generated source for SCL/STL/DB blocks and PLC data types, SimaticML otherwise or when generation fails. \u0027source\u0027: generated source only, fails if not possible. \u0027xml\u0027: SimaticML only. \u0027sd\u0027: SIMATIC SD (.s7dcl in Source, .s7res in SdResources), fails if not possible.",
         "enum": [
           "auto",
           "source",
-          "xml"
+          "xml",
+          "sd"
         ],
         "default": "auto"
       },
@@ -29,7 +30,7 @@
       },
       "with_dependencies": {
         "type": "boolean",
-        "description": "Generate the source together with the blocks and types it depends on (default false). Such output holds several blocks and cannot be passed to tia_import_scl_block.",
+        "description": "Generate the source together with the blocks and types it depends on (default false). Such output holds several blocks and cannot be passed to tia_import_scl_block. Only for format \u0027auto\u0027/\u0027source\u0027: with format \u0027sd\u0027 the call is rejected, because SIMATIC SD exports one object per call.",
         "default": false
       }
     },

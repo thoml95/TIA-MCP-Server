@@ -1,0 +1,19 @@
+{
+  "name": "plc_go_offline",
+  "description": "End TIA Portal\u0027s own online connection to a PLC (OnlineProvider.GoOffline), like \u0027Go offline\u0027 in TIA Portal. Use it before SIMATIC SD reads, exports and imports, which TIA Portal refuses while the PLC is online. Nothing is written to the CPU and the project is not changed, but a CPU in HOLD (testing with breakpoints) always goes to STOP when TIA Portal goes offline, and Openness cannot read the CPU operating state. So without confirm: true the call only reports the state (Status not_confirmed). Does nothing when the PLC is already offline; waits up to 10 s for a running connect or disconnect. This is not plc_online_disconnect, which only closes this server\u0027s own S7CommPlus connection. Returns PlcName, Status (already_offline, not_confirmed, went_offline), StateBefore, StateSettled, StateAfter, WentOffline, Message and Note.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "Really go offline. Check first that no breakpoint test is running: a CPU in HOLD goes to STOP. Default false (only report the state).",
+        "default": false
+      }
+    },
+    "additionalProperties": false
+  }
+}

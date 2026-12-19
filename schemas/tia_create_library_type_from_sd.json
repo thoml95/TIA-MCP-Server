@@ -1,0 +1,89 @@
+{
+  "name": "tia_create_library_type_from_sd",
+  "description": "Create a library type, or a new version of an existing type, in the project library from SIMATIC SD documents (CreateFromDocuments, TIA Portal V21). TIA Portal also creates the FB, FC or PLC data type in the PLC (plc_name, group_path) as the test instance of the new version, which is in work. mode \u0027type\u0027 creates a new type in folder_path and is refused when the PLC already has an object of that name; mode \u0027version\u0027 adds a version to the type given by type_id or type_name (override replaces an existing in-work version). The documents are given inline (s7dcl_content, optional s7res_content) or as a server-local directory with file_name (the document name without extension), e.g. from tia_export_library_type_sd; the type is named after the declaration in the .s7dcl. release: true releases the new version (LibraryTypeVersion.Release, without releasing dependencies). OBs, DBs and fail-safe (S7_Safety) documents are refused; in mode \u0027version\u0027 an existing fail-safe PLC object of that name (or one whose safety status cannot be established) is not replaced. The documents are copied into a private snapshot first, so the checks and TIA Portal read the same files. Global libraries are not written. Writes only inside a TIA Portal project transaction of the attached project (config.json tia.useTransactions true, the default); without one it is refused before anything changes. On an error nothing is kept.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "description": "\u0027type\u0027 (new library type) or \u0027version\u0027 (new version of an existing type).",
+        "enum": [
+          "type",
+          "version"
+        ]
+      },
+      "s7dcl_content": {
+        "type": "string",
+        "description": "The .s7dcl document. Use this or directory with file_name."
+      },
+      "s7res_content": {
+        "type": "string",
+        "description": "Optional .s7res document (YAML) with the multilingual comments."
+      },
+      "directory": {
+        "type": "string",
+        "description": "Fully qualified server-local folder that holds the documents (and a version info file, if any)."
+      },
+      "file_name": {
+        "type": "string",
+        "description": "Document name without extension inside directory, e.g. \u0027MyFB\u0027 for MyFB.s7dcl and MyFB.s7res. Dots are part of the name (\u0027Pump.v2\u0027 reads Pump.v2.s7dcl); a trailing .s7dcl is removed; no path. Required with directory."
+      },
+      "folder_path": {
+        "type": "string",
+        "description": "mode \u0027type\u0027: library type folder, slash-separated; the folder must exist. Default: the top-level types folder."
+      },
+      "type_id": {
+        "type": "string",
+        "description": "mode \u0027version\u0027: library type ID (GUID). Preferred over type_name."
+      },
+      "type_name": {
+        "type": "string",
+        "description": "mode \u0027version\u0027: exact library type name."
+      },
+      "override": {
+        "type": "boolean",
+        "description": "mode \u0027version\u0027: replace an existing in-work version (CreateOptions.Override). Default false.",
+        "default": false
+      },
+      "plc_name": {
+        "type": "string",
+        "description": "PLC that gets the test instance (the target environment); required when the project has several PLCs (never chosen by device order)."
+      },
+      "group_path": {
+        "type": "string",
+        "description": "Block group (FB/FC) or PLC data type group for the instance, slash-separated; the group must exist. Default: top level."
+      },
+      "release": {
+        "type": "boolean",
+        "description": "Release the new version after creating it. Default false (the version stays in work).",
+        "default": false
+      },
+      "release_version": {
+        "type": "string",
+        "description": "With release: version number to release as, e.g. 1.0.0 (a leading V is accepted). Checked before anything is created. Default: the number TIA Portal gave the new version."
+      },
+      "author": {
+        "type": "string",
+        "description": "With release: author. Default: the Windows user name."
+      },
+      "comment": {
+        "type": "string",
+        "description": "With release: version comment."
+      },
+      "inactive_cultures": {
+        "type": "string",
+        "description": "Texts in .s7res for languages that are not active in the project: \u0027fail\u0027 (default), \u0027skip\u0027 (SkipInactiveCultures) or \u0027activate\u0027 (ActivateInactiveCultures).",
+        "enum": [
+          "fail",
+          "skip",
+          "activate"
+        ],
+        "default": "fail"
+      }
+    },
+    "required": [
+      "mode"
+    ],
+    "additionalProperties": false
+  }
+}

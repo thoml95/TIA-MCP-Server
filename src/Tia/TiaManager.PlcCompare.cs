@@ -54,6 +54,62 @@ namespace TiaOpennessMcp.Tia
             return (mode, pc, target);
         }
 
+        // Ends TIA Portal's own online connection to a PLC (OnlineProvider.GoOffline), like "Go offline" in TIA Portal.
+        // Nothing is written to the CPU and the project is not changed, but a CPU in HOLD goes to STOP (see
+        // PlcOnlineLogic.HoldNote), so a real disconnect needs confirm. TIA Portal refuses SIMATIC SD exports and imports
+        // while the PLC is online ("not supported in online mode").
+        public PlcGoOfflineResult GoOffline(string? plcName, bool confirm)
+        {
+            var (_, item, plc) = FindDownloadablePlc(plcName);
+            OnlineProvider online = item.GetService<OnlineProvider>()
+                ?? throw new InvalidOperationException($"PLC '{plc.Name}' ({item.Name}) has no OnlineProvider.");
+            OnlineState before = online.State;
+            var result = new PlcGoOfflineResult { PlcName = plc.Name, StateBefore = before.ToString() };
+
+            OnlineState current = before;
+            string action = PlcOnlineLogic.GoOfflineAction(current.ToString(), confirm);
+            if (action == PlcOnlineLogic.ActionWait)
+            {
+                // Let a running connect or disconnect finish (bounded), then decide on the settled state.
+                DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+                while (PlcOnlineLogic.IsTransitional(current.ToString()) && DateTime.UtcNow < deadline)
+                {
+                    System.Threading.Thread.Sleep(250);
+                    current = online.State;
+                }
+                if (PlcOnlineLogic.IsTransitional(current.ToString()))
+                    throw new InvalidOperationException($"PLC '{plc.Name}' is still in state {current} after 10 s; nothing was done. Try again when TIA Portal has finished connecting or disconnecting.");
+                result.StateSettled = current.ToString();
+                action = PlcOnlineLogic.GoOfflineAction(current.ToString(), confirm);
+            }
+
+            if (action == PlcOnlineLogic.ActionNone)
+            {
+                result.Status = "already_offline";
+                result.StateAfter = current.ToString();
+                result.Message = $"PLC '{plc.Name}' is offline; nothing was changed.";
+                return result;
+            }
+            if (action == PlcOnlineLogic.ActionNotConfirmed)
+            {
+                result.Status = "not_confirmed";
+                result.StateAfter = current.ToString();
+                result.Message = $"PLC '{plc.Name}' is in state {current}. Nothing was done; pass confirm: true to go offline.";
+                result.Note = PlcOnlineLogic.HoldNote;
+                return result;
+            }
+
+            online.GoOffline();
+            result.WentOffline = true;
+            OnlineState after = online.State;
+            result.StateAfter = after.ToString();
+            if (after != OnlineState.Offline)
+                throw new InvalidOperationException($"PLC '{plc.Name}' is still in state {after} after going offline.");
+            result.Status = "went_offline";
+            result.Message = $"TIA Portal went offline from PLC '{plc.Name}'.";
+            return result;
+        }
+
         public PlcCompareReport CompareOnline(PlcCompareOnlineRequest request)
         {
             var (device, item, plc) = FindDownloadablePlc(request.PlcName);
@@ -252,6 +308,18 @@ namespace TiaOpennessMcp.Tia
             try { return element.DetailedInformation ?? ""; }
             catch (Exception ex) when (!(ex is OutOfMemoryException)) { return ""; }
         }
+    }
+
+    public class PlcGoOfflineResult
+    {
+        public string PlcName { get; set; } = "";
+        public string StateBefore { get; set; } = "";
+        public string StateAfter { get; set; } = "";
+        public string Status { get; set; } = "";
+        public string? StateSettled { get; set; }
+        public bool WentOffline { get; set; }
+        public string Message { get; set; } = "";
+        public string? Note { get; set; }
     }
 
     public class PlcCompareOnlineRequest

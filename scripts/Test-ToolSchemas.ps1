@@ -140,6 +140,7 @@ try {
     }
     $requiredAdditionalContracts = @{
         tia_get_plc_tag_info = @('tag_name', 'table_name')
+        plc_go_offline = @()
         tia_read_user_constant = @('constant_name')
         tia_get_tag_table_attributes = @('table_name')
         tia_create_block_group = @('group_name')
@@ -389,11 +390,16 @@ try {
         throw 'tia_set_block_attribute must expose the OB attribute allow-list, ms/us units and integer values.'
     }
     $blockCodeSchema = Get-Content -LiteralPath (Join-Path $outputDirectory 'tia_get_block_code.json') -Raw | ConvertFrom-Json
-    if ((@($blockCodeSchema.parameters.properties.format.enum) -join ',') -ne 'auto,source,xml' -or
+    if ((@($blockCodeSchema.parameters.properties.format.enum) -join ',') -ne 'auto,source,xml,sd' -or
         $blockCodeSchema.parameters.properties.format.default -ne 'auto' -or
         $blockCodeSchema.parameters.properties.include_xml.default -ne $false -or
         $blockCodeSchema.parameters.properties.with_dependencies.default -ne $false) {
         throw 'tia_get_block_code must default to format auto without XML.'
+    }
+    $projectExportSchema = Get-Content -LiteralPath (Join-Path $outputDirectory 'tia_export_project_files.json') -Raw | ConvertFrom-Json
+    if ((@($projectExportSchema.parameters.properties.block_format.enum) -join ',') -ne 'simaticml,sd,both' -or
+        $projectExportSchema.parameters.properties.block_format.default -ne 'simaticml') {
+        throw 'tia_export_project_files must offer block_format simaticml/sd/both with default simaticml.'
     }
 
     Write-Output "PASS: $($files.Count) tool schemas; $arrayCount typed array parameters; checked-in schemas match."
