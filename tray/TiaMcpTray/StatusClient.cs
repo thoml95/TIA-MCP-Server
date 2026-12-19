@@ -35,6 +35,7 @@ namespace TiaMcpTray
         public string ProjectName { get; set; } = "";
         public string ProjectPath { get; set; } = "";
         public string ProjectError { get; set; } = "";
+        public bool ProjectBusy { get; set; }
         public bool PlcSimConnected { get; set; }
         public string PlcSimInstance { get; set; } = "";
         public int ToolCount { get; set; }
@@ -75,6 +76,7 @@ namespace TiaMcpTray
             s.ProjectName = Str(root, "projectName");
             s.ProjectPath = Str(root, "projectPath");
             s.ProjectError = Str(root, "projectError");
+            s.ProjectBusy = Bool(root, "projectBusy");
             s.ToolCount = (int)Num(root, "toolCount");
             s.ActiveSseSessions = (int)Num(root, "activeSseSessions");
             s.UptimeSeconds = Num(root, "uptimeSeconds");
@@ -152,6 +154,7 @@ namespace TiaMcpTray
 
         public async Task<StatusSnapshot> PollAsync(string url, string token)
         {
+            bool portOpen = false;
             try
             {
                 // A refused connection takes Windows about 2 s per address (localhost = ::1 and 127.0.0.1),
@@ -163,6 +166,7 @@ namespace TiaMcpTray
                 {
                     return new StatusSnapshot { Outcome = PollOutcome.Unreachable, Error = $"Nothing is listening on port {target.Port}" };
                 }
+                portOpen = true;
                 var direct = new UriBuilder(target)
                 {
                     Host = listening.AddressFamily == AddressFamily.InterNetworkV6 ? "[" + listening + "]" : listening.ToString()
@@ -203,12 +207,23 @@ namespace TiaMcpTray
             }
             catch (HttpRequestException ex)
             {
-                return new StatusSnapshot { Outcome = PollOutcome.Unreachable, Error = ex.InnerException?.Message ?? ex.Message };
+                return Failed(portOpen, ex.InnerException?.Message ?? ex.Message);
             }
             catch (Exception ex)
             {
-                return new StatusSnapshot { Outcome = PollOutcome.Unreachable, Error = ex.Message };
+                return Failed(portOpen, ex.Message);
             }
+        }
+
+        /// <summary>
+        /// A transport failure after the port accepted the connection is not "unreachable": something
+        /// listens there, so it counts as a bad answer (and blocks starting a second server).
+        /// </summary>
+        private static StatusSnapshot Failed(bool portOpen, string message)
+        {
+            return portOpen
+                ? new StatusSnapshot { Outcome = PollOutcome.BadResponse, Error = "Port open, but no valid HTTP answer: " + message }
+                : new StatusSnapshot { Outcome = PollOutcome.Unreachable, Error = message };
         }
 
         /// <summary>The first address of the URL's host that accepts a TCP connection within 1.5 s, or null.</summary>

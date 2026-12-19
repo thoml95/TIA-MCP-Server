@@ -1010,7 +1010,7 @@ Clients that use a JSON configuration (Cursor, Cline, custom orchestrators) usua
 
 #### Status Endpoint (`GET /status`)
 
-`GET /status` (also `/health` and `/`) needs the bearer token like every other request. It reads the name and path of the attached TIA Portal project (an Openness property read, which can wait while TIA Portal is busy) and the cached PLCSIM connection; it makes no other TIA Portal or PLCSIM calls. Example answer:
+`GET /status` (also `/health` and `/`) needs the bearer token like every other request when `requireBearerToken` is `true` (the default). Besides the cached PLCSIM connection it reads only the name and path of the attached TIA Portal project. That Openness read can block while TIA Portal is busy, so at most one runs at a time and `/status` waits for it at most 1 s; after that it answers with the last known name and path and `projectBusy: true`. Example answer:
 
 ```json
 {
@@ -1024,6 +1024,7 @@ Clients that use a JSON configuration (Cursor, Cline, custom orchestrators) usua
   "projectName": "MixingLine",
   "projectPath": "D:\\Projects\\MixingLine\\MixingLine.ap21",
   "projectError": null,
+  "projectBusy": false,
   "plcsim": { "connected": true, "instanceName": "PLC_1", "error": null },
   "toolCount": 195,
   "activeSseSessions": 0,
@@ -1048,6 +1049,7 @@ Clients that use a JSON configuration (Cursor, Cline, custom orchestrators) usua
 | `processId` | PID of the server process. |
 | `connected`, `attachedPid`, `projectName`, `projectPath` | TIA Portal attachment (see `tia_connect`). |
 | `projectError` | `null`, or the error from reading the project name and path (for example after TIA Portal closed the project). `connected` can still be `true` then; treat the attachment as unusable. |
+| `projectBusy` | `true` when reading the project name and path took longer than 1 s (TIA Portal busy); name and path are then the last known values. |
 | `plcsim` | Cached PLCSIM Advanced connection (`plcsim_connect`); `error` is set only when the PLCSIM API cannot be loaded. |
 | `stats.httpRequests`, `stats.httpUnauthorized` | HTTP requests since start, and how many got `401`. |
 | `stats.startedAt`, `stats.uptimeSeconds` | Start time of the server process (UTC) and seconds since then. |
@@ -1076,7 +1078,7 @@ The tray finds `TiaOpennessMcp.exe` next to itself or, in the repository layout,
 | Icon | Meaning |
 | :--- | :--- |
 | Green | Server answers and is attached to a TIA Portal project. |
-| Yellow | Server answers but no TIA Portal instance is attached or the attached project cannot be read (`projectError`), the server is starting, busy (port open but no answer within 4 s), or waiting for an automatic restart. |
+| Yellow | Server answers but no TIA Portal instance is attached, TIA Portal is busy (`projectBusy`) or the attached project cannot be read (`projectError`), the server is starting, busy (port open but no answer within 4 s), or waiting for an automatic restart. |
 | Red | Server crashed or cannot start, the HTTP listener failed, the token is missing or rejected (`401`), another program answers on the port, or `TiaOpennessMcp.exe` was not found. |
 | Grey | Server stopped on purpose. |
 
@@ -1085,9 +1087,9 @@ The tray finds `TiaOpennessMcp.exe` next to itself or, in the repository layout,
 **Menu actions:** Start, Stop and Restart server; Open log / Open log folder; Copy MCP URL; Start with Windows; Restart server after a crash; Show notifications; Edit settings; Exit (stops the server the tray manages).
 
 **Behaviour:**
-- **Stop** sets the named event `Local\TiaOpennessMcp_Shutdown_<pid>`. The server in `--http` mode waits for it next to Ctrl+C, stops the HTTP listener and closes an open S7CommPlus connection. If the server has not exited after 15 s (or is an older build without the event), the tray kills it.
+- **Stop** sets the named event `Local\TiaOpennessMcp_Shutdown_<pid>`. The server in `--http` mode waits for it next to Ctrl+C, stops the HTTP listener and closes an open S7CommPlus connection. If a server the tray started itself has not exited after 15 s (or is an older build without the event), the tray kills it. Adopted and other servers are never killed.
 - **Crash restart:** if the server exits without a Stop, the tray restarts it after 5, 10, 30, 60 and 120 s. After 5 restarts within 10 minutes it stops trying and shows a red icon.
-- **Already running:** before every start (also an automatic restart) the tray checks the port; if anything answers, it does not start a second server. A standalone server (`mode: "Http"`) whose executable path is exactly the tray's `TiaOpennessMcp.exe` is adopted: its crashes are noticed and Stop asks it to shut down, but its output is not logged and it is never killed. Every other server, for example one an MCP client started in `HttpAndStdio` mode, is only shown; Stop asks it to shut down through its event (which only `--http` servers have) and never kills it.
+- **Already running:** before every start (also an automatic restart) the tray checks the port; if anything accepts the connection there, it does not start a second server. A standalone server (`mode: "Http"`) whose executable path is exactly the tray's `TiaOpennessMcp.exe` is adopted: its crashes are noticed and Stop asks it to shut down, but its output is not logged and it is never killed. Every other server, for example one an MCP client started in `HttpAndStdio` mode, is only shown; Stop asks it to shut down through its event (which only `--http` servers have) and never kills it.
 - **Token:** the tray reads `TIA_MCP_BEARER_TOKEN` from its own, the user and the machine environment, passes it to the server it starts, and sends it with the status poll only when `requireBearerToken` is `true`. A poll answer that is not from TiaOpennessMcp is shown as an error. The token is never logged.
 - **Log:** the server's output (UTF-8: the tray sets `TIA_MCP_UTF8_OUTPUT=1`, which makes the server write its redirected stdout/stderr as UTF-8) and the tray's own messages go to `%LOCALAPPDATA%\TiaMcpTray\logs\server-YYYYMMDD.log`; files older than 14 days are deleted at startup and each new day.
 - **Rebuilding:** stop the server from the tray before `dotnet build`, because the running server locks its output folder. After the build, start it again (the Openness dialog in TIA Portal appears again on the next `tia_connect` if the executable changed).
@@ -1098,7 +1100,7 @@ The tray finds `TiaOpennessMcp.exe` next to itself or, in the repository layout,
 | :--- | :--- | :--- |
 | `ServerExePath` | `""` | Full path of `TiaOpennessMcp.exe`. Empty: next to the tray, then `src\bin\Release\net48` (or `Debug`) in the repository. |
 | `ServerArguments` | `"--http"` | Server arguments. Keep it in HTTP-only mode (for example `--http --port 5002`); `HttpAndStdio` exits at once without a stdio client. The tray follows `--port`/`-p` and `--config`/`-c` for the URLs it polls and copies. |
-| `StatusUrl` | `""` | Empty: `server.host` from the server's `config.json` (or `http://localhost:<port>/` with `--port`) plus `status`. Set: polled as is; the MCP URL and port are taken from it. |
+| `StatusUrl` | `""` | Empty: `server.host` from the server's `config.json` (comments allowed, as for the server; without `host` the server's default `http://localhost:5001/`), or `http://localhost:<port>/` with `--port`, plus `status`. Set: polled as is; the MCP URL and port are taken from it. |
 | `PollIntervalSeconds` | `5` | Poll interval, 1 to 300 seconds. |
 | `StartServerOnLaunch` | `true` | Start the server when the tray starts. |
 | `AutoRestart` | `true` | Restart the server after a crash (also in the menu). |
@@ -1163,7 +1165,7 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 * `--http` mode also shuts down cleanly when the named event `Local\TiaOpennessMcp_Shutdown_<pid>` is set, so a supervisor without a console can stop it.
 * `--http` mode exits with code 2 when the HTTP listener does not run (missing token, port in use) instead of idling without serving anything.
 * `TIA_MCP_UTF8_OUTPUT=1` makes the server write redirected stdout/stderr as UTF-8 (used by the tray app).
-* `/status` no longer fails when reading the project name throws (for example after TIA Portal closed the project); the error is reported in the new `projectError` field.
+* `/status` no longer fails when reading the project name throws (for example after TIA Portal closed the project); the error is reported in the new `projectError` field. Reading the project waits at most 1 s (one read at a time), then `/status` answers with the last known values and `projectBusy: true`.
 
 ### [v3.1.0] - 2026-12-19
 * Highlight: SIMATIC SD support (TIA Portal V21). Read blocks and UDTs as SIMATIC SD (`tia_get_block_code` with `format: "sd"`), export them for Git (`tia_export_project_files` with `block_format`), import or replace one block or UDT (`tia_import_sd_block`), and export, create and delete project-library types as SIMATIC SD (`tia_export_library_type_sd`, `tia_create_library_type_from_sd`, `tia_delete_library_type`). `plc_go_offline` ends TIA Portal's online connection, which SIMATIC SD calls need.

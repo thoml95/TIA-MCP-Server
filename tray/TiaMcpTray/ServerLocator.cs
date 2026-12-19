@@ -132,7 +132,9 @@ namespace TiaMcpTray
 
             try
             {
-                var root = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(configPath)) as Dictionary<string, object>;
+                // The server reads config.json with comments allowed; JavaScriptSerializer does not.
+                string json = StripJsonComments(File.ReadAllText(configPath));
+                var root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
                 var server = GetCaseInsensitive(root, "server") as Dictionary<string, object>;
                 if (server == null) return;
 
@@ -148,16 +150,54 @@ namespace TiaMcpTray
                 {
                     BaseUrl = NormalizeHost(host);
                 }
-                else
-                {
-                    BaseUrl = $"http://localhost:{Port}/";
-                }
+                // Without server.host the server keeps its default host (port 5001), even when server.port
+                // is set: the listener prefix comes from host alone.
                 StatusUrl = BaseUrl + "status";
+                if (Uri.TryCreate(BaseUrl, UriKind.Absolute, out Uri baseUri)) Port = baseUri.Port;
             }
             catch (Exception ex)
             {
+                // Same as the server: an unreadable config.json means all defaults.
+                Port = 5001;
+                RequireBearerToken = true;
+                BaseUrl = "http://localhost:5001/";
+                StatusUrl = BaseUrl + "status";
                 ConfigNote = $"config.json unreadable ({ex.Message}), using defaults";
             }
+        }
+
+        /// <summary>Removes // and /* */ comments outside JSON strings.</summary>
+        internal static string StripJsonComments(string json)
+        {
+            var sb = new System.Text.StringBuilder(json.Length);
+            bool inString = false;
+            for (int i = 0; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (inString)
+                {
+                    sb.Append(c);
+                    if (c == '\\' && i + 1 < json.Length) { sb.Append(json[++i]); }
+                    else if (c == '"') inString = false;
+                    continue;
+                }
+                if (c == '"') { inString = true; sb.Append(c); continue; }
+                if (c == '/' && i + 1 < json.Length && json[i + 1] == '/')
+                {
+                    while (i < json.Length && json[i] != '\n') i++;
+                    if (i < json.Length) sb.Append('\n');
+                    continue;
+                }
+                if (c == '/' && i + 1 < json.Length && json[i + 1] == '*')
+                {
+                    i += 2;
+                    while (i + 1 < json.Length && !(json[i] == '*' && json[i + 1] == '/')) i++;
+                    i++; // skip the closing '/'
+                    continue;
+                }
+                sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         /// <summary>HttpListener wildcards (+ and *) cannot be requested; use localhost instead.</summary>

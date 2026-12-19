@@ -114,11 +114,7 @@ namespace TiaMcpTray
                 IsOwned = false;
                 try { StartedAt = process.StartTime; } catch { StartedAt = DateTime.Now; }
                 TrayLog.Write($"Adopted running server PID {pid} ({path}). Its output is not captured.");
-                if (process.HasExited)
-                {
-                    OnProcessExited(process);
-                }
-                return true;
+                return true; // an exit before EnableRaisingEvents still raises Exited
             }
             catch (Exception ex)
             {
@@ -136,8 +132,9 @@ namespace TiaMcpTray
             var process = _process;
             if (process == null) return true;
             _stopRequested = true;
-            bool exited = await StopProcessAsync(process, timeout, allowKill: IsOwned).ConfigureAwait(false);
-            if (!exited) _stopRequested = false;
+            // No ConfigureAwait(false): the caller is the UI thread, and the flag below is read there.
+            bool exited = await StopProcessAsync(process, timeout, allowKill: IsOwned);
+            if (!exited && ReferenceEquals(process, _process)) _stopRequested = false;
             return exited;
         }
 
@@ -219,14 +216,7 @@ namespace TiaMcpTray
                 {
                     if (ReferenceEquals(source, _process)) LastStartupError = message;
                 }
-                try
-                {
-                    if (_ui.InvokeRequired) _ui.BeginInvoke((Action)Apply, null);
-                    else Apply();
-                }
-                catch
-                {
-                }
+                try { _ui.BeginInvoke((Action)Apply, null); } catch { }
             }
         }
 
@@ -246,10 +236,11 @@ namespace TiaMcpTray
                 Exited?.Invoke(code, expected);
             }
 
+            // Always deferred: Process.HasExited can raise Exited synchronously inside IsRunning, and the
+            // handler must not change tray state in the middle of a caller's expression.
             try
             {
-                if (_ui.InvokeRequired) _ui.BeginInvoke((Action)Handle, null);
-                else Handle();
+                _ui.BeginInvoke((Action)Handle, null);
             }
             catch (Exception ex)
             {

@@ -285,21 +285,7 @@ namespace TiaOpennessMcp.Server
             var res = context.Response;
             var tia = TiaManager.Instance;
 
-            string projectName = "";
-            string projectPath = "";
-            string? projectError = null;
-            try
-            {
-                projectName = tia.CurrentProject?.Name ?? "";
-                projectPath = tia.CurrentProject?.Path?.FullName ?? "";
-            }
-            catch (Exception ex)
-            {
-                // The project object can go stale when TIA Portal closes it; /status must still answer and
-                // say that the attachment is not usable instead of reporting a healthy connection.
-                projectError = ex.Message;
-                Console.Error.WriteLine($"[HttpMcpServer] Status: could not read the project: {ex.Message}");
-            }
+            ProjectInfo project = ReadProjectInfo();
 
             var statusObj = new
             {
@@ -310,9 +296,10 @@ namespace TiaOpennessMcp.Server
                 processId = Process.GetCurrentProcess().Id,
                 connected = tia.IsConnected,
                 attachedPid = tia.AttachedProcessId,
-                projectName,
-                projectPath,
-                projectError,
+                projectName = project.Name,
+                projectPath = project.Path,
+                projectError = project.Error,
+                projectBusy = project.Busy,
                 plcsim = ReadPlcSimStatus(),
                 toolCount = _toolRegistry.GetTools().Count,
                 activeSseSessions = _sessions.Count,
@@ -328,6 +315,69 @@ namespace TiaOpennessMcp.Server
             res.ContentLength64 = bytes.Length;
             await res.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
             res.Close();
+        }
+
+        private sealed class ProjectInfo
+        {
+            public string Name = "";
+            public string Path = "";
+            public string? Error;
+            public bool Busy;
+        }
+
+        private readonly object _projectReadGate = new object();
+        private Task<ProjectInfo>? _projectRead;
+        private ProjectInfo _lastProjectInfo = new ProjectInfo();
+
+        /// <summary>
+        /// Project name and path for /status. Reading them is an Openness call that can block while TIA Portal
+        /// is busy, so at most one read runs at a time and /status waits for it at most 1 s. While a read is
+        /// still running, the last known values are returned with Busy = true; blocked reads cannot pile up.
+        /// </summary>
+        private ProjectInfo ReadProjectInfo()
+        {
+            var tia = TiaManager.Instance;
+            if (!tia.IsConnected)
+            {
+                lock (_projectReadGate) _lastProjectInfo = new ProjectInfo();
+                return new ProjectInfo();
+            }
+
+            Task<ProjectInfo> read;
+            lock (_projectReadGate)
+            {
+                if (_projectRead == null || _projectRead.IsCompleted)
+                {
+                    _projectRead = Task.Run(() =>
+                    {
+                        var info = new ProjectInfo();
+                        try
+                        {
+                            info.Name = tia.CurrentProject?.Name ?? "";
+                            info.Path = tia.CurrentProject?.Path?.FullName ?? "";
+                        }
+                        catch (Exception ex)
+                        {
+                            // The project object can go stale when TIA Portal closes it: report it instead of a
+                            // healthy connection.
+                            info.Error = ex.Message;
+                            Console.Error.WriteLine($"[HttpMcpServer] Status: could not read the project: {ex.Message}");
+                        }
+                        return info;
+                    });
+                }
+                read = _projectRead;
+            }
+
+            if (read.Wait(1000))
+            {
+                lock (_projectReadGate) _lastProjectInfo = read.Result;
+                return read.Result;
+            }
+
+            ProjectInfo last;
+            lock (_projectReadGate) last = _lastProjectInfo;
+            return new ProjectInfo { Name = last.Name, Path = last.Path, Error = last.Error, Busy = true };
         }
 
         /// <summary>

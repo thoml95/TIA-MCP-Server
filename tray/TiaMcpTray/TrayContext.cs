@@ -32,7 +32,7 @@ namespace TiaMcpTray
         private StatusSnapshot _last;
         private TrayView _view;
         private StatusForm _details;
-        private bool _polling;
+        private readonly System.Threading.SemaphoreSlim _gate = new System.Threading.SemaphoreSlim(1, 1);
         private int _generation; // bumped when the managed process changes; older poll results are dropped
         private bool _launchDecisionPending;
         private bool _userStopped;
@@ -121,7 +121,7 @@ namespace TiaMcpTray
             }
             _miTop.DropDownItems.Add(new ToolStripMenuItem("(none yet)") { Enabled = false });
 
-            _miStart.Click += async (s, e) => await StartServerAsync(userAction: true);
+            _miStart.Click += async (s, e) => await StartServerAsync(userAction: true, isRestart: false);
             _miStop.Click += async (s, e) => await StopServerAsync();
             _miRestart.Click += async (s, e) => await RestartServerAsync();
 
@@ -241,64 +241,68 @@ namespace TiaMcpTray
 
         // ---------------------------------------------------------------- polling and state
 
+        /// <summary>
+        /// One poll. Polls and starts are serialized through _gate; a poll that finds the gate taken is
+        /// skipped (the next tick polls again). Results are dropped when the managed process changed
+        /// (_generation) while the request ran.
+        /// </summary>
         private async Task PollAsync()
         {
-            if (_polling || _exiting) return;
-            _polling = true;
+            if (_exiting || !_gate.Wait(0)) return;
+            bool started = false;
             try
             {
                 int generation = _generation;
                 var result = await _client.PollAsync(_location.StatusUrl, PollToken());
-                if (generation != _generation || _exiting)
-                {
-                    return; // the server exited or was started while this poll ran
-                }
-                _last = result;
+                if (!Accept(result, generation)) return;
 
-                if (_last.Outcome == PollOutcome.Ok && !_server.IsRunning && _last.ProcessId > 0 &&
-                    string.Equals(_last.Mode, "Http", StringComparison.OrdinalIgnoreCase))
+                bool managed = _server.IsRunning;
+                if (result.Outcome == PollOutcome.Ok && !managed && result.ProcessId > 0 &&
+                    string.Equals(result.Mode, "Http", StringComparison.OrdinalIgnoreCase))
                 {
                     // A standalone HTTP server is already running (started before the tray, or the tray
                     // restarted). Servers in HttpAndStdio mode belong to an MCP client and are only shown.
-                    if (_server.TryAdopt(_last.ProcessId, _location.ExePath))
+                    if (_server.TryAdopt(result.ProcessId, _location.ExePath))
                     {
                         _userStopped = false;
                         _gaveUp = false;
+                        CancelRestart();
                     }
                 }
 
                 if (_launchDecisionPending)
                 {
                     _launchDecisionPending = false;
-                    if (_last.Outcome == PollOutcome.Unreachable && !_server.IsRunning)
+                    if (result.Outcome == PollOutcome.Unreachable && !managed)
                     {
-                        _polling = false;
-                        await StartServerAsync(userAction: false);
-                        return;
+                        started = await StartServerCoreAsync(userAction: false, isRestart: false);
                     }
                 }
             }
             finally
             {
-                _polling = false;
+                _gate.Release();
             }
             Refresh();
+            if (started) await FollowUpPollAsync();
+        }
+
+        /// <summary>Stores a poll result unless the managed process changed since the poll began.</summary>
+        private bool Accept(StatusSnapshot result, int generation)
+        {
+            if (generation != _generation || _exiting) return false;
+            _last = result;
+            return true;
+        }
+
+        private async Task FollowUpPollAsync()
+        {
+            await Task.Delay(1500);
+            await PollAsync();
         }
 
         /// <summary>The token is only sent when the server requires one.</summary>
         private string PollToken() => _location.RequireBearerToken ? ServerLocation.ReadToken() : "";
-
-        /// <summary>
-        /// True when something already answers on the status URL (any answer, also 401, 500 or a
-        /// timeout after the port accepted the connection). Starting a second server would fail to bind.
-        /// </summary>
-        private async Task<bool> EndpointBusyAsync()
-        {
-            var probe = await _client.PollAsync(_location.StatusUrl, PollToken());
-            if (probe.Outcome == PollOutcome.Unreachable) return false;
-            _last = probe;
-            return true;
-        }
 
         private TrayView BuildView()
         {
@@ -335,7 +339,12 @@ namespace TiaMcpTray
             switch (s?.Outcome)
             {
                 case PollOutcome.Ok:
-                    if (s.TiaConnected && (!string.IsNullOrEmpty(s.ProjectError) || string.IsNullOrEmpty(s.ProjectName)))
+                    if (s.TiaConnected && s.ProjectBusy)
+                    {
+                        v.State = TrayState.Yellow;
+                        v.Headline = "TIA Portal busy";
+                    }
+                    else if (s.TiaConnected && (!string.IsNullOrEmpty(s.ProjectError) || string.IsNullOrEmpty(s.ProjectName)))
                     {
                         v.State = TrayState.Yellow;
                         v.Headline = "TIA Portal project not readable";
@@ -463,9 +472,27 @@ namespace TiaMcpTray
 
         // ---------------------------------------------------------------- server control
 
-        private async Task StartServerAsync(bool userAction)
+        private async Task StartServerAsync(bool userAction, bool isRestart)
         {
-            if (_server.IsRunning || _exiting) return;
+            if (_exiting) return;
+            await _gate.WaitAsync();
+            bool started;
+            try
+            {
+                started = await StartServerCoreAsync(userAction, isRestart);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+            Refresh();
+            if (started) await FollowUpPollAsync();
+        }
+
+        /// <summary>Starts the server unless something already answers on its port. Caller holds _gate.</summary>
+        private async Task<bool> StartServerCoreAsync(bool userAction, bool isRestart)
+        {
+            if (_server.IsRunning || _exiting) return false;
             CancelRestart();
             _location = ServerLocation.Resolve(_settings);
             if (userAction)
@@ -484,28 +511,33 @@ namespace TiaMcpTray
                         $"Set the environment variable {ServerLocation.TokenVariable} (see the README, \"Bearer Token Authentication\") and start the server again.",
                         "TIA MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
-                Refresh();
-                return;
+                return false;
             }
 
-            if (await EndpointBusyAsync())
+            // Anything that accepts a connection on the port (any HTTP answer, a reset or a timeout)
+            // means a second server could not bind it.
+            int generation = _generation;
+            var probe = await _client.PollAsync(_location.StatusUrl, PollToken());
+            if (probe.Outcome != PollOutcome.Unreachable)
             {
-                TrayLog.Write($"Not starting: {_location.StatusUrl} already answers ({_last.Outcome}).");
+                Accept(probe, generation);
+                TrayLog.Write($"Not starting: {_location.StatusUrl} already answers ({probe.Outcome}).");
                 if (userAction)
                 {
-                    MessageBox.Show($"Something already answers on {_location.BaseUrl} ({_last.Outcome}). Not starting a second server.",
+                    MessageBox.Show($"Something already answers on {_location.BaseUrl} ({probe.Outcome}). Not starting a second server.",
                         "TIA MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
-                Refresh();
-                return;
+                return false;
             }
-            if (_server.IsRunning || _exiting) return;
+            if (_server.IsRunning || _exiting) return false;
 
             try
             {
                 _generation++;
                 _server.Start(_location, _settings.ServerArguments, token);
                 _userStopped = false;
+                if (isRestart) _restarts.Add(DateTime.Now);
+                return true;
             }
             catch (Exception ex)
             {
@@ -514,10 +546,8 @@ namespace TiaMcpTray
                 {
                     MessageBox.Show("Could not start the server: " + ex.Message, "TIA MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
+                return false;
             }
-            Refresh();
-            await Task.Delay(1500);
-            await PollAsync();
         }
 
         private async Task StopServerAsync()
@@ -559,7 +589,7 @@ namespace TiaMcpTray
         private async Task RestartServerAsync()
         {
             await StopServerAsync();
-            await StartServerAsync(userAction: true);
+            await StartServerAsync(userAction: true, isRestart: false);
         }
 
         private void OnServerExited(int? exitCode, bool expected)
@@ -608,8 +638,7 @@ namespace TiaMcpTray
             }
             _restartTimer.Stop();
             _restartDue = null;
-            _restarts.Add(DateTime.Now);
-            _ = StartServerAsync(userAction: false);
+            _ = StartServerAsync(userAction: false, isRestart: true);
         }
 
         private void CancelRestart()

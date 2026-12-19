@@ -15,7 +15,7 @@ namespace TiaOpennessMcp.Server
         private const int MaxErrorMessageLength = 300;
 
         private static readonly object Gate = new object();
-        private static readonly ConcurrentDictionary<string, long> CallsByTool = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, long> CallsByTool = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase); // same comparer as the tool registry
 
         private static long _httpRequests;
         private static long _httpUnauthorized;
