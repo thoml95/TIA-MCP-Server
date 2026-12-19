@@ -29,6 +29,9 @@ namespace TiaOpennessMcp.Server
         private readonly DateTime _startTime = DateTime.UtcNow;
         private bool _isRunning;
 
+        /// <summary>True once the HTTP listener accepts requests (on the configured host or the 127.0.0.1 fallback).</summary>
+        public bool IsListening => _isRunning;
+
         public HttpMcpServer(ServerConfig config, ToolRegistry toolRegistry)
         {
             _config = config;
@@ -149,6 +152,7 @@ namespace TiaOpennessMcp.Server
                 : rawPath;
             var requestTimer = Stopwatch.StartNew();
             Console.Error.WriteLine($"[HttpMcpServer] Request: {req.HttpMethod} {requestTarget}");
+            ServerStats.RecordHttpRequest();
 
             try
             {
@@ -177,6 +181,7 @@ namespace TiaOpennessMcp.Server
                         : "";
                     if (string.IsNullOrEmpty(providedToken) || !FixedTimeEquals(providedToken, _bearerToken))
                     {
+                        ServerStats.RecordHttpUnauthorized();
                         res.StatusCode = (int)HttpStatusCode.Unauthorized;
                         res.AddHeader("WWW-Authenticate", "Bearer");
                         res.Close();
@@ -280,19 +285,39 @@ namespace TiaOpennessMcp.Server
             var res = context.Response;
             var tia = TiaManager.Instance;
 
+            // One consistent attachment snapshot: connection flag, PID and project details must describe the
+            // same attachment. If tia_connect/tia_disconnect changes it while the project is read, report the
+            // new attachment without details (projectBusy) instead of mixing the two.
+            var attachedProject = tia.CurrentProject;
+            int? attachedPid = tia.AttachedProcessId;
+            bool connected = attachedProject != null && tia.IsConnected;
+            ProjectInfo project = ReadProjectInfo(connected ? attachedProject : null);
+            if (!ReferenceEquals(tia.CurrentProject, attachedProject) || tia.AttachedProcessId != attachedPid)
+            {
+                attachedProject = tia.CurrentProject;
+                attachedPid = tia.AttachedProcessId;
+                connected = attachedProject != null && tia.IsConnected;
+                project = new ProjectInfo { Busy = connected };
+            }
+
             var statusObj = new
             {
                 server = "TiaOpennessMcp",
                 version = "3.1.0",
                 mode = _config.Server.Mode,
                 port = _config.Server.Port,
-                connected = tia.IsConnected,
-                attachedPid = tia.AttachedProcessId,
-                projectName = tia.CurrentProject?.Name ?? "",
-                projectPath = tia.CurrentProject?.Path?.FullName ?? "",
+                processId = Process.GetCurrentProcess().Id,
+                connected,
+                attachedPid,
+                projectName = project.Name,
+                projectPath = project.Path,
+                projectError = project.Error,
+                projectBusy = project.Busy,
+                plcsim = ReadPlcSimStatus(),
                 toolCount = _toolRegistry.GetTools().Count,
                 activeSseSessions = _sessions.Count,
-                uptimeSeconds = (int)(DateTime.UtcNow - _startTime).TotalSeconds
+                uptimeSeconds = (int)(DateTime.UtcNow - _startTime).TotalSeconds,
+                stats = ServerStats.Snapshot()
             };
 
             string json = JsonSerializer.Serialize(statusObj, new JsonSerializerOptions { WriteIndented = true });
@@ -303,6 +328,95 @@ namespace TiaOpennessMcp.Server
             res.ContentLength64 = bytes.Length;
             await res.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
             res.Close();
+        }
+
+        private sealed class ProjectInfo
+        {
+            public string Name = "";
+            public string Path = "";
+            public string? Error;
+            public bool Busy;
+        }
+
+        private readonly object _projectReadGate = new object();
+        private Task? _projectRead;
+        private object? _lastProjectKey;
+        private ProjectInfo _lastProjectInfo = new ProjectInfo();
+
+        /// <summary>
+        /// Project name and path for /status. Reading them is an Openness call that can block while TIA Portal
+        /// is busy, so at most one read runs at a time and /status waits for it at most 1 s. Each read publishes
+        /// its result itself, tagged with the project object it read, so a late result still fills the cache and
+        /// a result of a previous attachment is never shown for the current one. While a read is still running,
+        /// the last known values of the current project are returned with Busy = true.
+        /// </summary>
+        private ProjectInfo ReadProjectInfo(Siemens.Engineering.Project? project)
+        {
+            if (project == null) return new ProjectInfo();
+
+            Task read;
+            lock (_projectReadGate)
+            {
+                if (_projectRead == null || _projectRead.IsCompleted)
+                {
+                    _projectRead = Task.Run(() =>
+                    {
+                        var info = new ProjectInfo();
+                        try
+                        {
+                            info.Name = project.Name ?? "";
+                            info.Path = project.Path?.FullName ?? "";
+                        }
+                        catch (Exception ex)
+                        {
+                            // The project object can go stale when TIA Portal closes it: report it instead of a
+                            // healthy connection.
+                            info.Error = ex.Message;
+                            Console.Error.WriteLine($"[HttpMcpServer] Status: could not read the project: {ex.Message}");
+                        }
+                        lock (_projectReadGate)
+                        {
+                            _lastProjectKey = project;
+                            _lastProjectInfo = info;
+                        }
+                    });
+                }
+                read = _projectRead;
+            }
+
+            read.Wait(1000);
+            lock (_projectReadGate)
+            {
+                bool current = ReferenceEquals(_lastProjectKey, project);
+                var last = current ? _lastProjectInfo : new ProjectInfo();
+                // Busy while the newest read for this project has not finished (or only an older project's
+                // result is cached).
+                bool busy = !read.IsCompleted || !current;
+                return new ProjectInfo { Name = last.Name, Path = last.Path, Error = last.Error, Busy = busy };
+            }
+        }
+
+        /// <summary>
+        /// Cached PLCSIM Advanced connection state only (no runtime API call). Kept in its own method so a
+        /// missing PLCSIM Advanced API cannot break /status: the failure surfaces here and is caught.
+        /// </summary>
+        private static object ReadPlcSimStatus()
+        {
+            try
+            {
+                return ReadPlcSimStatusCore();
+            }
+            catch (Exception ex)
+            {
+                return new { connected = false, instanceName = "", error = ex.Message };
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static object ReadPlcSimStatusCore()
+        {
+            var plcSim = PlcSimManager.Instance;
+            return new { connected = plcSim.IsConnected, instanceName = plcSim.ConnectedInstanceName ?? "", error = (string?)null };
         }
 
         private async Task HandleSseConnectAsync(HttpListenerContext context)

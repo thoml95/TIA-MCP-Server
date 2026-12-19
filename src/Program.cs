@@ -47,6 +47,17 @@ namespace TiaOpennessMcp
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void Run(string[] args)
         {
+            // A supervisor that captures stdout/stderr (the tray app) sets TIA_MCP_UTF8_OUTPUT=1 so both
+            // streams are UTF-8 instead of the OEM code page. The console's own code page is not touched.
+            if (Environment.GetEnvironmentVariable("TIA_MCP_UTF8_OUTPUT") == "1")
+            {
+                var utf8 = new System.Text.UTF8Encoding(false);
+                if (Console.IsErrorRedirected)
+                    Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
+                if (Console.IsOutputRedirected)
+                    Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+            }
+
             string? configPath = null;
             int? cliPort = null;
             string? cliMode = null;
@@ -164,7 +175,15 @@ namespace TiaOpennessMcp
             }
             else
             {
-                // Standalone HTTP / SSE server daemon mode
+                // Standalone HTTP / SSE server daemon mode. Without a listener there is nothing to serve:
+                // exit with code 2 so a supervisor (the tray app) sees the failure instead of an idle process.
+                if (httpServer == null || !httpServer.IsListening)
+                {
+                    Console.Error.WriteLine("[Program] The HTTP listener is not running; exiting with code 2.");
+                    Environment.ExitCode = 2;
+                    PlcOnline.PlcOnlineManager.ShutdownIfOpen();
+                    return;
+                }
                 Console.Error.WriteLine($"[Program] Running in HTTP mode on {config.Server.Host}. Press Ctrl+C to stop.");
                 var exitEvent = new ManualResetEvent(false);
                 Console.CancelKeyPress += (s, e) =>
@@ -172,9 +191,34 @@ namespace TiaOpennessMcp
                     e.Cancel = true;
                     exitEvent.Set();
                 };
-                exitEvent.WaitOne();
+                // A named event lets a supervisor without a console (the tray app) ask for a clean shutdown:
+                // it sets Local\TiaOpennessMcp_Shutdown_<pid> instead of killing the process.
+                using (var shutdownEvent = CreateShutdownEvent())
+                {
+                    if (shutdownEvent != null)
+                        WaitHandle.WaitAny(new WaitHandle[] { exitEvent, shutdownEvent });
+                    else
+                        exitEvent.WaitOne();
+                }
+                Console.Error.WriteLine("[Program] Shutdown requested.");
                 httpServer?.Stop();
                 PlcOnline.PlcOnlineManager.ShutdownIfOpen();
+            }
+        }
+
+        /// <summary>Name of the event that asks this process to shut down; see the tray app.</summary>
+        public static string ShutdownEventName(int processId) => $"Local\\TiaOpennessMcp_Shutdown_{processId}";
+
+        static EventWaitHandle? CreateShutdownEvent()
+        {
+            try
+            {
+                return new EventWaitHandle(false, EventResetMode.ManualReset, ShutdownEventName(System.Diagnostics.Process.GetCurrentProcess().Id));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[Program] Shutdown event not available: {ex.Message}");
+                return null;
             }
         }
 

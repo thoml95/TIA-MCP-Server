@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Windows tray companion for TiaOpennessMcp: starts the server in HTTP mode at logon,
+    polls GET /status and shows the state as a notification-area icon.
+    Build: cd tray\TiaMcpTray && dotnet build -c Release
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>TiaMcpTray</AssemblyName>
+    <RootNamespace>TiaMcpTray</RootNamespace>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>annotations</Nullable>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AssemblyVersion>3.1.0.0</AssemblyVersion>
+    <FileVersion>3.1.0.0</FileVersion>
+    <Version>3.1.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Same JSON parser and version as the server, to read its config.json exactly as it does. -->
+    <PackageReference Include="System.Text.Json" Version="9.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The server's configuration model, so the tray reads config.json exactly like the server. -->
+    <Compile Include="..\..\src\Config\ServerConfig.cs" Link="Shared\ServerConfig.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+</Project>
