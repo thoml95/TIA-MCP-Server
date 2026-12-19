@@ -5,12 +5,12 @@
 [![Protocol](https://img.shields.io/badge/MCP-2024--11--05-blue.svg)](https://modelcontextprotocol.io)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.8%20x64-512BD4.svg)](https://dotnet.microsoft.com)
 [![Version](https://img.shields.io/badge/Version-v3.0.1-blue.svg)](#version-history--bug-fixes)
-[![Tools](https://img.shields.io/badge/Tools-194%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-194-tools)
+[![Tools](https://img.shields.io/badge/Tools-195%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-195-tools)
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
 A high-performance, persistent **Model Context Protocol (MCP)** server providing AI coding agents (such as **Google Antigravity**, **Claude Desktop**, **Cursor**, and **VS Code**) with direct programmatic control over **Siemens TIA Portal V21** and **S7-PLCSIM Advanced V8.0**.
 
-Equipped with **194 specialized industrial automation tools**, this server bridges generative AI with deterministic industrial hardware and software—enabling automated PLC logic authoring, model-based architecture ingestion (Draw.io / PlantUML / Mermaid), automated design-to-HMI pipelines (Figma to WinCC Unified), live simulation memory I/O, and automated Hardware-in-the-Loop (HIL) sequence verification with telemetry report generation.
+Equipped with **195 specialized industrial automation tools**, this server bridges generative AI with deterministic industrial hardware and software—enabling automated PLC logic authoring, model-based architecture ingestion (Draw.io / PlantUML / Mermaid), automated design-to-HMI pipelines (Figma to WinCC Unified), live simulation memory I/O, and automated Hardware-in-the-Loop (HIL) sequence verification with telemetry report generation.
 
 ---
 
@@ -69,7 +69,7 @@ flowchart TD
     subgraph SERVER["⚡ TiaOpennessMcp Server (Persistent Daemon)"]
         TransportStdio["MCP stdio Handler<br/>Framing & JSON-RPC"]
         TransportHttp["HTTP / SSE Engine<br/>Port 5001"]
-        ToolRegistry["Tool Registry<br/>194 Industrial Automation Tools"]
+        ToolRegistry["Tool Registry<br/>195 Industrial Automation Tools"]
         TiaMgr["TiaManager (Singleton)<br/>Openness COM Bridge"]
         PlcSimMgr["PlcSimManager (Singleton)<br/>PLCSIM API V8.0 Bridge"]
     end
@@ -255,7 +255,7 @@ runtime compiler verdict. Use runtime validation for final visual sign-off.
 - **Not verified against a live TIA Portal**: the real parameter names and types of each object version, and whether the writes persist after save.
 ### 11. PLC Download, Upload & Compare (5 Tools)
 - `plc_list_download_targets` lists the connection paths TIA Portal offers; `plc_download` loads a PLC to a CPU or to S7-PLCSIM Advanced. Without `confirm: true` it only resolves the path. Stopping the CPU, reinitializing data, protection changes and trusting a TLS certificate each need their own flag; anything else is refused.
-- `plc_compare_online` and `plc_compare` compare offline with online or two PLCs; `plc_upload` loads a station from a CPU into the project.
+- `plc_compare_online` and `plc_compare` compare offline with online or two PLCs; `plc_go_offline` ends TIA Portal's online connection to a PLC (needed before SIMATIC SD calls); `plc_upload` loads a station from a CPU into the project.
 - Fail-safe (F) programs cannot be loaded over Openness.
 
 ### 12. PLCSIM Advanced Instances (5 Tools)
@@ -427,7 +427,7 @@ stateDiagram-v2
 
 ---
 
-## Complete Tools Reference Dictionary (194 Tools)
+## Complete Tools Reference Dictionary (195 Tools)
 
 | # | Tool Name | Category | Primary Parameters | Description |
 |:---:|:---|:---:|:---|:---|
@@ -589,6 +589,7 @@ stateDiagram-v2
 | 154 | `plc_list_download_targets` | PLC Download | `plc_name` | Connection modes, PG/PC interfaces and target interfaces TIA offers for downloading a PLC. |
 | 155 | `plc_download` | PLC Download | `plc_name`, `pc_interface`, `download_mode`, `confirm`, `allow_stop`, `allow_reinitialize`, … | Compile and download a PLC to the CPU or PLCSIM Advanced; risky load-preview answers need explicit flags. |
 | 156 | `plc_compare_online` | PLC Download | `plc_name`, `pc_interface`, `keep_online`, `include_identical` | Compare the project software with the CPU (online/offline comparison); the CPU is only read. |
+| 156b | `plc_go_offline` | PLC Download | `plc_name` | End TIA Portal's online connection to a PLC, like "Go offline"; nothing is written to the CPU. Needed before SIMATIC SD calls. |
 | 157 | `plc_compare` | PLC Download | `plc_name`, `compare_with`, `other_plc_name`, `scope` | Compare a PLC offline with another PLC (software or hardware) or the project library. |
 | 158 | `plc_upload` | PLC Download | `pc_interface`, `address`, `access_password` | Upload a CPU into the project as a new station; lists the connection paths without `pc_interface`. |
 | 159 | `plcsim_create_instance` | PLCSIM Instances | `instance_name`, `cpu_type`, `power_on` | Register a new S7-PLCSIM Advanced instance and power it on. |
@@ -833,7 +834,7 @@ Open or create your Antigravity MCP configuration file at:
 *(Replace `C:\\path\\to\\TIA-MCP-Server\\release` with your actual absolute path using escaped backslashes `\\`)*.
 
 #### B. Tool Schema Registration (Lazy Loading)
-To enable Antigravity to lazy-load all 194 tools on demand, copy the JSON schemas from the repository's `schemas/` folder into your Antigravity MCP directory:
+To enable Antigravity to lazy-load all 195 tools on demand, copy the JSON schemas from the repository's `schemas/` folder into your Antigravity MCP directory:
 ```powershell
 New-Item -ItemType Directory -Path "$env:USERPROFILE\.gemini\antigravity\mcp\tia-portal-v21" -Force
 Copy-Item -Path ".\schemas\*.json" -Destination "$env:USERPROFILE\.gemini\antigravity\mcp\tia-portal-v21\" -Force
@@ -881,7 +882,7 @@ Launch Claude Code and check registered tools:
 claude
 > /mcp
 ```
-All 194 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appear in the active MCP tools list. You can immediately ask:
+All 195 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appear in the active MCP tools list. You can immediately ask:
 > *"Inspect the device tree of the active PLC and compile the software."*
 
 ---
@@ -899,7 +900,7 @@ All 194 tools (`tia_*`, `hmi_*`, `plcsim_*`, `docs_*`, `plc_online_*`) will appe
   }
 }
 ```
-Restart Claude Desktop. The hammer icon (🛠️) in the input bar will display all 194 tools.
+Restart Claude Desktop. The hammer icon (🛠️) in the input bar will display all 195 tools.
 
 ---
 
@@ -969,7 +970,7 @@ Options:
   --pid <pid>                            Attach to specific TIA Portal process ID
   --config <path>, -c <path>             Load specific config.json file
   --test                                 Execute rapid TIA Portal connectivity test
-  --export-schemas [dir]                 Export all 194 MCP tool JSON schemas
+  --export-schemas [dir]                 Export all 195 MCP tool JSON schemas
   --render-hmi INPUT --output OUTPUT     Offline PNG/overlay/layout JSON rendering
     [--screen GROUP/NAME] [--language en-US] [--scale 2]
   --register-whitelist                   Register SHA-256 hash in Siemens AllowList
@@ -994,6 +995,7 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 ## Version History & Bug Fixes
 
 ### [Unreleased]
+* New tool `plc_go_offline` (195 tools): ends TIA Portal's own online connection to a PLC with `OnlineProvider.GoOffline`, like "Go offline" in TIA Portal. Nothing is written to the CPU and the project is not changed; it does nothing when the PLC is already offline. TIA Portal refuses SIMATIC SD exports and imports while the PLC is online, and until now the connection could only be ended in the TIA Portal UI (`plc_online_disconnect` only closes the server's own S7CommPlus connection).
 * SIMATIC SD (read only): `tia_get_block_code` has `format: "sd"`. It returns the `.s7dcl` document in `Source` (`SourceFileExtension` `.s7dcl`) and the `.s7res` YAML with multilingual comments in the new `SdResources` field. It uses `PlcBlock.ExportAsDocuments` and `PlcType.ExportAsDocuments` (TIA Portal V21) and works for LAD, FBD, SCL, mixed-language blocks, DBs and UDTs. STL and GRAPH are rejected with a hint to use `source` or `xml`, and so are know-how protected objects. `auto` is unchanged.
 * `tia_export_project_files` has a new `block_format` parameter: `simaticml` (default, unchanged), `sd` or `both`. With `sd`, blocks and UDTs are written as `<name>.s7dcl` (and `<name>.s7res` when there are multilingual comments). STL and GRAPH blocks keep their `.xml` and are listed in the new `Warnings` field.
 * `tia_export_project_files` with SIMATIC SD writes the `.s7dcl` and `.s7res` of one object as a pair: if replacing the second file fails, the first is restored from a backup, so a declaration never stands next to old comments, and the export counters only count completed pairs.

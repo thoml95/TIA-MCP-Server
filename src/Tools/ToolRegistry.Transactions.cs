@@ -55,7 +55,7 @@ namespace TiaOpennessMcp.Tools
         // (a transaction opened by a concurrent call would make GoOnline fail).
         internal static readonly HashSet<string> SerializedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "plc_download", "plc_upload", "plc_compare_online",
+            "plc_download", "plc_upload", "plc_compare_online", "plc_go_offline",
             "tia_list_library_content", "tia_library_update_check", "tia_export_library_type_sd",
             // Write files, import or run checks; not verified as allowed inside a transaction.
             "tia_get_watch_table", "tia_export_project_files", "vci_create_workspace", "vci_export_object", "vci_synchronize", "vci_delete_workspace",
