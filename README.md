@@ -1049,7 +1049,7 @@ Clients that use a JSON configuration (Cursor, Cline, custom orchestrators) usua
 | `processId` | PID of the server process. |
 | `connected`, `attachedPid`, `projectName`, `projectPath` | TIA Portal attachment (see `tia_connect`). |
 | `projectError` | `null`, or the error from reading the project name and path (for example after TIA Portal closed the project). `connected` can still be `true` then; treat the attachment as unusable. |
-| `projectBusy` | `true` when reading the project name and path took longer than 1 s (TIA Portal busy); name and path are then the last known values. |
+| `projectBusy` | `true` when reading the project name and path took longer than 1 s (TIA Portal busy); name and path are then the last values read for the currently attached project (empty if none was read yet). A read that finishes later still updates these values. |
 | `plcsim` | Cached PLCSIM Advanced connection (`plcsim_connect`); `error` is set only when the PLCSIM API cannot be loaded. |
 | `stats.httpRequests`, `stats.httpUnauthorized` | HTTP requests since start, and how many got `401`. |
 | `stats.startedAt`, `stats.uptimeSeconds` | Start time of the server process (UTC) and seconds since then. |

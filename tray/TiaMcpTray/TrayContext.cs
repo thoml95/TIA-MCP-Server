@@ -32,6 +32,7 @@ namespace TiaMcpTray
         private StatusSnapshot _last;
         private TrayView _view;
         private StatusForm _details;
+        private int _restartSeq;
         private readonly System.Threading.SemaphoreSlim _gate = new System.Threading.SemaphoreSlim(1, 1);
         private int _generation; // bumped when the managed process changes; older poll results are dropped
         private bool _launchDecisionPending;
@@ -275,7 +276,7 @@ namespace TiaMcpTray
                     _launchDecisionPending = false;
                     if (result.Outcome == PollOutcome.Unreachable && !managed)
                     {
-                        started = await StartServerCoreAsync(userAction: false, isRestart: false);
+                        started = (await StartServerCoreAsync(userAction: false, isRestart: false)).Started;
                     }
                 }
             }
@@ -472,28 +473,47 @@ namespace TiaMcpTray
 
         // ---------------------------------------------------------------- server control
 
-        private async Task StartServerAsync(bool userAction, bool isRestart)
+        /// <summary>Result of a start attempt; the message is shown after the gate is released.</summary>
+        private sealed class StartResult
+        {
+            public bool Started;
+            public string Message;
+            public MessageBoxIcon Icon = MessageBoxIcon.Information;
+        }
+
+        private async Task StartServerAsync(bool userAction, bool isRestart, int restartSeq = 0)
         {
             if (_exiting) return;
             await _gate.WaitAsync();
-            bool started;
+            StartResult result;
             try
             {
-                started = await StartServerCoreAsync(userAction, isRestart);
+                result = await StartServerCoreAsync(userAction, isRestart, restartSeq);
             }
             finally
             {
                 _gate.Release();
             }
             Refresh();
-            if (started) await FollowUpPollAsync();
+            // Dialogs only after the gate is released, so an unattended dialog does not stop the polling.
+            if (userAction && !string.IsNullOrEmpty(result.Message))
+            {
+                MessageBox.Show(result.Message, "TIA MCP Server", MessageBoxButtons.OK, result.Icon);
+            }
+            if (result.Started) await FollowUpPollAsync();
         }
 
+        /// <summary>True when a queued crash restart is still wanted.</summary>
+        private bool RestartStillWanted(int restartSeq) =>
+            restartSeq == _restartSeq && _settings.AutoRestart && !_userStopped && !_exiting;
+
         /// <summary>Starts the server unless something already answers on its port. Caller holds _gate.</summary>
-        private async Task<bool> StartServerCoreAsync(bool userAction, bool isRestart)
+        private async Task<StartResult> StartServerCoreAsync(bool userAction, bool isRestart, int restartSeq = 0)
         {
-            if (_server.IsRunning || _exiting) return false;
-            CancelRestart();
+            var result = new StartResult();
+            if (_server.IsRunning || _exiting) return result;
+            if (isRestart && !RestartStillWanted(restartSeq)) return result;
+            if (!isRestart) CancelRestart();
             _location = ServerLocation.Resolve(_settings);
             if (userAction)
             {
@@ -505,13 +525,9 @@ namespace TiaMcpTray
             if (_location.RequireBearerToken && string.IsNullOrEmpty(token))
             {
                 TrayLog.Write($"Not starting: {ServerLocation.TokenVariable} is not set.");
-                if (userAction)
-                {
-                    MessageBox.Show(
-                        $"Set the environment variable {ServerLocation.TokenVariable} (see the README, \"Bearer Token Authentication\") and start the server again.",
-                        "TIA MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-                return false;
+                result.Message = $"Set the environment variable {ServerLocation.TokenVariable} (see the README, \"Bearer Token Authentication\") and start the server again.";
+                result.Icon = MessageBoxIcon.Warning;
+                return result;
             }
 
             // Anything that accepts a connection on the port (any HTTP answer, a reset or a timeout)
@@ -522,14 +538,11 @@ namespace TiaMcpTray
             {
                 Accept(probe, generation);
                 TrayLog.Write($"Not starting: {_location.StatusUrl} already answers ({probe.Outcome}).");
-                if (userAction)
-                {
-                    MessageBox.Show($"Something already answers on {_location.BaseUrl} ({probe.Outcome}). Not starting a second server.",
-                        "TIA MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                return false;
+                result.Message = $"Something already answers on {_location.BaseUrl} ({probe.Outcome}). Not starting a second server.";
+                return result;
             }
-            if (_server.IsRunning || _exiting) return false;
+            if (_server.IsRunning || _exiting) return result;
+            if (isRestart && !RestartStillWanted(restartSeq)) return result;
 
             try
             {
@@ -537,17 +550,15 @@ namespace TiaMcpTray
                 _server.Start(_location, _settings.ServerArguments, token);
                 _userStopped = false;
                 if (isRestart) _restarts.Add(DateTime.Now);
-                return true;
+                result.Started = true;
             }
             catch (Exception ex)
             {
                 TrayLog.Write("Start failed: " + ex.Message);
-                if (userAction)
-                {
-                    MessageBox.Show("Could not start the server: " + ex.Message, "TIA MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                return false;
+                result.Message = "Could not start the server: " + ex.Message;
+                result.Icon = MessageBoxIcon.Error;
             }
+            return result;
         }
 
         private async Task StopServerAsync()
@@ -638,11 +649,12 @@ namespace TiaMcpTray
             }
             _restartTimer.Stop();
             _restartDue = null;
-            _ = StartServerAsync(userAction: false, isRestart: true);
+            _ = StartServerAsync(userAction: false, isRestart: true, restartSeq: _restartSeq);
         }
 
         private void CancelRestart()
         {
+            _restartSeq++; // a restart already dispatched to StartServerAsync checks this and gives up
             _restartDue = null;
             _restartTimer.Stop();
         }

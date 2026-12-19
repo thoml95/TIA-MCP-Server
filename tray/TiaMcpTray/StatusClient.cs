@@ -262,9 +262,10 @@ namespace TiaMcpTray
 
         private static async Task<IPAddress> TryConnectAsync(IPAddress address, int port)
         {
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            Socket socket = null;
             try
             {
+                socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
                 var connect = Task.Factory.FromAsync(socket.BeginConnect, socket.EndConnect, new IPEndPoint(address, port), null);
                 if (await Task.WhenAny(connect, Task.Delay(1500)).ConfigureAwait(false) != connect) return null;
                 await connect.ConfigureAwait(false);
@@ -277,7 +278,7 @@ namespace TiaMcpTray
             finally
             {
                 // Closing also ends a connect that is still pending; its task then faults unobserved, which is harmless.
-                try { socket.Close(); } catch { }
+                try { socket?.Close(); } catch { }
             }
         }
 

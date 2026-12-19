@@ -107,8 +107,9 @@ namespace TiaMcpTray
                     return false;
                 }
 
-                process.EnableRaisingEvents = true;
+                // Subscribe first: Exited is raised once, possibly right when EnableRaisingEvents is set.
                 process.Exited += (s, e) => OnProcessExited(process);
+                process.EnableRaisingEvents = true;
                 _stopRequested = false;
                 _process = process;
                 IsOwned = false;

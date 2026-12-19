@@ -184,15 +184,17 @@ namespace TiaMcpTray
                 if (c == '"') { inString = true; sb.Append(c); continue; }
                 if (c == '/' && i + 1 < json.Length && json[i + 1] == '/')
                 {
-                    while (i < json.Length && json[i] != '\n') i++;
-                    if (i < json.Length) sb.Append('\n');
+                    // Like System.Text.Json: a line comment ends at CR or LF.
+                    while (i < json.Length && json[i] != '\n' && json[i] != '\r') i++;
+                    if (i < json.Length) sb.Append(json[i]);
                     continue;
                 }
                 if (c == '/' && i + 1 < json.Length && json[i + 1] == '*')
                 {
-                    i += 2;
-                    while (i + 1 < json.Length && !(json[i] == '*' && json[i + 1] == '/')) i++;
-                    i++; // skip the closing '/'
+                    int end = json.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                    if (end < 0) throw new FormatException("unterminated /* comment");
+                    i = end + 1; // the loop's i++ skips the closing '/'
+                    sb.Append(' ');
                     continue;
                 }
                 sb.Append(c);

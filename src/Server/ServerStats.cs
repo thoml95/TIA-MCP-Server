@@ -86,7 +86,8 @@ namespace TiaOpennessMcp.Server
                 ["toolCalls"] = Interlocked.Read(ref _toolCalls),
                 ["toolErrors"] = Interlocked.Read(ref _toolErrors),
                 ["toolCallsInProgress"] = Math.Max(0, Interlocked.Read(ref _toolCallsInProgress)),
-                ["topTools"] = CallsByTool
+                // ToArray takes a consistent snapshot; LINQ over the live dictionary can throw while tools are recorded.
+                ["topTools"] = CallsByTool.ToArray()
                     .OrderByDescending(kv => kv.Value)
                     .ThenBy(kv => kv.Key, StringComparer.Ordinal)
                     .Take(topToolCount)

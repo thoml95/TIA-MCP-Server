@@ -326,24 +326,24 @@ namespace TiaOpennessMcp.Server
         }
 
         private readonly object _projectReadGate = new object();
-        private Task<ProjectInfo>? _projectRead;
+        private Task? _projectRead;
+        private object? _lastProjectKey;
         private ProjectInfo _lastProjectInfo = new ProjectInfo();
 
         /// <summary>
         /// Project name and path for /status. Reading them is an Openness call that can block while TIA Portal
-        /// is busy, so at most one read runs at a time and /status waits for it at most 1 s. While a read is
-        /// still running, the last known values are returned with Busy = true; blocked reads cannot pile up.
+        /// is busy, so at most one read runs at a time and /status waits for it at most 1 s. Each read publishes
+        /// its result itself, tagged with the project object it read, so a late result still fills the cache and
+        /// a result of a previous attachment is never shown for the current one. While a read is still running,
+        /// the last known values of the current project are returned with Busy = true.
         /// </summary>
         private ProjectInfo ReadProjectInfo()
         {
             var tia = TiaManager.Instance;
-            if (!tia.IsConnected)
-            {
-                lock (_projectReadGate) _lastProjectInfo = new ProjectInfo();
-                return new ProjectInfo();
-            }
+            var project = tia.IsConnected ? tia.CurrentProject : null;
+            if (project == null) return new ProjectInfo();
 
-            Task<ProjectInfo> read;
+            Task read;
             lock (_projectReadGate)
             {
                 if (_projectRead == null || _projectRead.IsCompleted)
@@ -353,8 +353,8 @@ namespace TiaOpennessMcp.Server
                         var info = new ProjectInfo();
                         try
                         {
-                            info.Name = tia.CurrentProject?.Name ?? "";
-                            info.Path = tia.CurrentProject?.Path?.FullName ?? "";
+                            info.Name = project.Name ?? "";
+                            info.Path = project.Path?.FullName ?? "";
                         }
                         catch (Exception ex)
                         {
@@ -363,21 +363,26 @@ namespace TiaOpennessMcp.Server
                             info.Error = ex.Message;
                             Console.Error.WriteLine($"[HttpMcpServer] Status: could not read the project: {ex.Message}");
                         }
-                        return info;
+                        lock (_projectReadGate)
+                        {
+                            _lastProjectKey = project;
+                            _lastProjectInfo = info;
+                        }
                     });
                 }
                 read = _projectRead;
             }
 
-            if (read.Wait(1000))
+            read.Wait(1000);
+            lock (_projectReadGate)
             {
-                lock (_projectReadGate) _lastProjectInfo = read.Result;
-                return read.Result;
+                bool current = ReferenceEquals(_lastProjectKey, project);
+                var last = current ? _lastProjectInfo : new ProjectInfo();
+                // Busy while the newest read for this project has not finished (or only an older project's
+                // result is cached).
+                bool busy = !read.IsCompleted || !current;
+                return new ProjectInfo { Name = last.Name, Path = last.Path, Error = last.Error, Busy = busy };
             }
-
-            ProjectInfo last;
-            lock (_projectReadGate) last = _lastProjectInfo;
-            return new ProjectInfo { Name = last.Name, Path = last.Path, Error = last.Error, Busy = true };
         }
 
         /// <summary>
