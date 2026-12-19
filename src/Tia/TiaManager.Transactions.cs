@@ -98,6 +98,7 @@ namespace TiaOpennessMcp.Tia
         {
             lock (ProjectMutationLock)
             {
+                EnsureNoProjectSwitchInTransaction();
                 return action();
             }
         }
@@ -106,8 +107,22 @@ namespace TiaOpennessMcp.Tia
         {
             lock (ProjectMutationLock)
             {
+                EnsureNoProjectSwitchInTransaction();
                 action();
             }
+        }
+
+        /// <summary>
+        /// The lock is reentrant, so a call inside an open transaction on the same thread would get it at once and could
+        /// change the attached project before the transaction ends. Such a switch is refused and the transaction is marked
+        /// failed, so its owner rolls back.
+        /// </summary>
+        internal static void EnsureNoProjectSwitchInTransaction()
+        {
+            if (_transactionDepth == 0) return;
+            _transactionPoisoned = true;
+            throw new InvalidOperationException(
+                "Attaching, detaching, opening, closing, creating or retrieving a project is not allowed inside a running project transaction; nothing was switched and the transaction is rolled back.");
         }
 
         /// <summary>
@@ -133,18 +148,19 @@ namespace TiaOpennessMcp.Tia
                         "The outer call is rolled back.");
                 }
                 outcome = ProjectTransactionOutcome.JoinedOuter;
-                T joined;
+                // The action and its commit predicate are guarded together: a predicate that throws after the nested
+                // action changed the project marks the transaction failed as well.
                 try
                 {
-                    joined = action();
+                    T joined = action();
+                    if (!shouldCommit(joined)) _transactionPoisoned = true;
+                    return joined;
                 }
                 catch
                 {
                     _transactionPoisoned = true;
                     throw;
                 }
-                if (!shouldCommit(joined)) _transactionPoisoned = true;
-                return joined;
             }
             if (project == null)
                 throw new ProjectTransactionStartException("No project is attached, so no project transaction can be started. Nothing was changed.", new InvalidOperationException("project is null"));

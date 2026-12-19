@@ -616,6 +616,111 @@ internal static class PlcMetaTests
                 File.SetAttributes(res, FileAttributes.Normal);
                 File.SetAttributes(foreignBackup, FileAttributes.Normal);
             }
+
+            // F. Case-only rename (FB_Pump to FB_PUMP): Windows resolves both names to the same file, so the cleanup
+            //    must not remove the documents that were just written.
+            ClearDir(root);
+            SeedExport(root, true);
+            string upperBase = "plc/PLC_1/blocks/FB_PUMP";
+            ProjectExportBook renamed = new ProjectExportBook(root, true);
+            renamed.Try("SIMATIC SD block FB_PUMP", () => renamed.RecordSd(upperBase, "FB_PUMP", "dcl v2", "res v2", null, null, null), null);
+            RecordOther(renamed, "other v1");
+            report = renamed.Finish("Projekt1");
+            Check(report.Success && report.Removed.Count == 0, "F: case-only rename removes nothing (" + string.Join(", ", report.Removed.ToArray()) + ")");
+            Check(File.Exists(PumpFile(root, ".s7dcl")) && File.ReadAllText(PumpFile(root, ".s7dcl")) == "dcl v2" && File.ReadAllText(PumpFile(root, ".s7res")) == "res v2", "F: the new documents survive the cleanup");
+            manifest = ManifestFiles(root);
+            Check(manifest.Contains(upperBase + ".s7dcl") && manifest.Contains(upperBase + ".s7res") && !manifest.Contains(PumpBase + ".s7dcl"), "F: manifest lists the new spelling once");
+
+            // G. The Openness export fails before any document is written, and the error text does not contain the file
+            //    name (Pump:A is saved as Pump_A): the previous documents and manifest entries stay.
+            ClearDir(root);
+            SeedExport(root, true);
+            ProjectExportBook early = new ProjectExportBook(root, true);
+            early.Try("SIMATIC SD block Pump:A", () => { throw new InvalidOperationException("Openness export of Pump:A failed"); }, null,
+                PumpBase + ".s7dcl", PumpBase + ".s7res");
+            RecordOther(early, "other v1");
+            report = early.Finish("Projekt1");
+            Check(!report.Success && report.Errors.Count == 1 && report.Removed.Count == 0, "G: one error, nothing removed");
+            Check(File.ReadAllBytes(PumpFile(root, ".s7dcl")).SequenceEqual(dclBefore) && File.ReadAllBytes(PumpFile(root, ".s7res")).SequenceEqual(resBefore), "G: both previous documents stay byte-identical");
+            manifest = ManifestFiles(root);
+            Check(manifest.Contains(PumpBase + ".s7dcl") && manifest.Contains(PumpBase + ".s7res"), "G: manifest keeps the entries of the failed object");
+
+            // G2. A whole group fails (watch and force tables): everything below the kept folder stays.
+            ClearDir(root);
+            SeedExport(root, true);
+            ProjectExportBook group = new ProjectExportBook(root, true);
+            group.Try("watch and force tables", () => { throw new InvalidOperationException("group failed"); }, null, "plc/PLC_1/blocks/");
+            report = group.Finish("Projekt1");
+            Check(report.Removed.Count == 0 && File.Exists(PumpFile(root, ".s7dcl")) && File.Exists(Path.Combine(root, OtherBase + ".s7dcl")), "G2: a failed group keeps its folder");
+            Check(ManifestFiles(root).Count == 3, "G2: manifest keeps the group's entries");
+
+            // H. A manifest that is valid JSON but not an object: no exception, a warning, nothing removed, a proper manifest.
+            ClearDir(root);
+            SeedExport(root, true);
+            File.WriteAllText(Path.Combine(root, ProjectExportBook.ManifestFileName), "[\"" + PumpBase + ".s7dcl\"]");
+            ProjectExportBook arrayManifest = new ProjectExportBook(root, true);
+            RecordOther(arrayManifest, "other v1");
+            report = arrayManifest.Finish("Projekt1");
+            Check(report.Success && report.Removed.Count == 0 && report.Warnings.Any(w => w.Contains("has no 'files' array")), "H: array manifest is reported, nothing removed");
+            Check(File.Exists(PumpFile(root, ".s7dcl")) && ManifestFiles(root).SequenceEqual(new[] { OtherBase + ".s7dcl" }), "H: the manifest is rewritten as an object");
+
+            // I. Manifest entries outside the export folder or with invalid characters are ignored, never deleted.
+            ClearDir(root);
+            string outside = root + "-outside.txt";
+            File.WriteAllText(outside, "outside");
+            try
+            {
+                File.WriteAllText(Path.Combine(root, ProjectExportBook.ManifestFileName),
+                    "{\"files\":[\"../" + Path.GetFileName(outside) + "\",\"a|b<c>.xml\",\"" + outside.Replace("\\", "\\\\") + "\",\"" + OtherBase + ".s7dcl\"]}");
+                ProjectExportBook invalid = new ProjectExportBook(root, true);
+                report = invalid.Finish("Projekt1");
+                Check(File.Exists(outside) && report.Removed.Count == 0, "I: a file outside the export folder is not removed");
+                Check(report.Warnings.Count(w => w.Contains("is ignored")) == 3, "I: three invalid entries are reported as ignored");
+                Check(report.Errors.Count == 0, "I: invalid entries do not end the export (" + string.Join("; ", report.Errors.ToArray()) + ")");
+            }
+            finally
+            {
+                if (File.Exists(outside)) File.Delete(outside);
+            }
+
+            // J. A read-only manifest: the written files stay counted, the error is reported, the old manifest stays
+            //    byte-identical and no temporary manifest is left.
+            ClearDir(root);
+            SeedExport(root, true);
+            string manifestPath = Path.Combine(root, ProjectExportBook.ManifestFileName);
+            byte[] manifestBefore = File.ReadAllBytes(manifestPath);
+            File.SetAttributes(manifestPath, FileAttributes.ReadOnly);
+            try
+            {
+                ProjectExportBook readOnlyManifest = new ProjectExportBook(root, true);
+                RecordPump(readOnlyManifest, "dcl v1", "res v1", null, null);
+                RecordOther(readOnlyManifest, "other v1");
+                string newBase = "plc/PLC_1/blocks/FB_New";
+                readOnlyManifest.Try("SIMATIC SD block FB_New", () => readOnlyManifest.RecordSd(newBase, "FB_New", "new v1", null, null, null, null), null);
+                report = readOnlyManifest.Finish("Projekt1");
+                Check(!report.Success && report.Errors.Count == 1 && report.Errors[0].StartsWith("manifest "), "J: the manifest error is reported (" + string.Join("; ", report.Errors.ToArray()) + ")");
+                Check(report.Changed == 1 && File.ReadAllText(Path.Combine(root, newBase + ".s7dcl")) == "new v1", "J: the written file stays counted");
+                Check(File.ReadAllBytes(manifestPath).SequenceEqual(manifestBefore), "J: the old manifest stays byte-identical");
+                CheckNoOwnTempFiles(root, "J");
+            }
+            finally
+            {
+                File.SetAttributes(manifestPath, FileAttributes.Normal);
+            }
+
+            // K. The previous manifest cannot be read (exclusive lock): nothing is removed and the manifest is not rewritten.
+            ClearDir(root);
+            SeedExport(root, true);
+            manifestBefore = File.ReadAllBytes(manifestPath);
+            using (new FileStream(manifestPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                ProjectExportBook locked = new ProjectExportBook(root, true);
+                RecordOther(locked, "other v1");
+                report = locked.Finish("Projekt1");
+            }
+            Check(!report.Success && report.Errors.Count == 1 && report.Errors[0].Contains("No stale files are removed"), "K: the unreadable manifest is reported");
+            Check(report.Removed.Count == 0 && File.Exists(PumpFile(root, ".s7dcl")) && File.Exists(PumpFile(root, ".s7res")), "K: nothing is removed");
+            Check(File.ReadAllBytes(manifestPath).SequenceEqual(manifestBefore), "K: the manifest is not rewritten");
         }
         finally
         {
