@@ -794,9 +794,15 @@ internal static class PlcMetaTests
             Check(report.Success && report.Removed.Count == 0 && File.Exists(PumpFile(root, ".s7res")), "M4b: malformed UTF-8 removes nothing");
             Check(report.Warnings.Any(w => w.Contains("not valid JSON")), "M4b: reported as invalid");
 
-            // M5. A generated path with an 8.3 short-name segment (a group renamed to PRODUC~1) is not written.
+            // M5. A generated path with an 8.3 short-name segment (group Production renamed to PRODUC~1) is not written,
+            //     and the previous export of that group is not removed as stale.
             ClearDir(root);
-            SeedExport(root, true);
+            string longBase = "plc/PLC_1/blocks/Production/FB_X";
+            ProjectExportBook seedGroup = new ProjectExportBook(root, true);
+            seedGroup.Try("SIMATIC SD block FB_X", () => seedGroup.RecordSd(longBase, "FB_X", "x v0", "x res0", null, null, null), null);
+            RecordPump(seedGroup, "dcl v1", "res v1", null, null);
+            RecordOther(seedGroup, "other v1");
+            Check(seedGroup.Finish("Projekt1").Success, "M5: seed with group Production");
             string shortBase = "plc/PLC_1/blocks/PRODUC~1/FB_X";
             ProjectExportBook shortName = new ProjectExportBook(root, true);
             shortName.Try("SIMATIC SD block FB_X", () => shortName.RecordSd(shortBase, "FB_X", "x v1", "x res", null, null, null), null);
@@ -804,9 +810,48 @@ internal static class PlcMetaTests
             RecordOther(shortName, "other v1");
             report = shortName.Finish("Projekt1");
             Check(report.Errors.Count == 1 && report.Errors[0].Contains("8.3 short name"), "M5: the short-name path is refused with an error");
-            Check(!Directory.Exists(Path.Combine(root, "plc", "PLC_1", "blocks", "PRODUC~1")) && File.Exists(PumpFile(root, ".s7dcl")) && File.Exists(PumpFile(root, ".s7res")), "M5: nothing is written there and the other files stay");
+            Check(File.Exists(PumpFile(root, ".s7dcl")) && File.Exists(PumpFile(root, ".s7res")), "M5: the other files stay");
+            string longDcl = Path.Combine(root, longBase.Replace('/', Path.DirectorySeparatorChar) + ".s7dcl");
+            Check(File.ReadAllText(longDcl) == "x v0" && File.Exists(Path.ChangeExtension(longDcl, ".s7res")) && report.Removed.Count == 0, "M5: the previous export of the renamed group is not removed");
+            Check(ManifestFiles(root).Contains(longBase + ".s7dcl") && report.Warnings.Any(w => w.Contains("No stale files are removed")), "M5: its manifest entries stay, the suspended cleanup is reported");
             Throws<InvalidOperationException>(() => shortName.Target("plc/PLC_1/types/UDT~1.xml"), "M5: Target refuses a short-name file");
             Check(shortName.Target("plc/PLC_1/blocks/FB_Pump~1_backup.xml").EndsWith("FB_Pump~1_backup.xml"), "M5: a long name with ~1 is a normal name");
+            Check(shortName.Target("plc/PLC_1/blocks/MOTOR1~12.xml").EndsWith("MOTOR1~12.xml"), "M5: a base name longer than 8 characters is a long name");
+            Throws<InvalidOperationException>(() => shortName.Target("plc/PLC_1/blocks/MOTOR~12.xml"), "M5: an 8-character base name with ~12 is a short name");
+
+            // M7. A file that is itself a symbolic link is not written through (needs the right to create symbolic links).
+            ClearDir(root);
+            string linkTarget = root + "-symlink-target.xml";
+            File.WriteAllText(linkTarget, "external");
+            string linkRel = "plc/PLC_1/blocks/FB_Link.xml";
+            string linkFull = Path.Combine(root, linkRel.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(linkFull));
+            try
+            {
+                System.Diagnostics.ProcessStartInfo symlink = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink \"" + linkFull + "\" \"" + linkTarget + "\"");
+                symlink.UseShellExecute = false;
+                symlink.CreateNoWindow = true;
+                symlink.RedirectStandardOutput = true;
+                symlink.RedirectStandardError = true;
+                using (System.Diagnostics.Process process = System.Diagnostics.Process.Start(symlink)) { process.StandardOutput.ReadToEnd(); process.StandardError.ReadToEnd(); process.WaitForExit(); }
+                if (File.Exists(linkFull) && (File.GetAttributes(linkFull) & FileAttributes.ReparsePoint) != 0)
+                {
+                    ProjectExportBook symlinked = new ProjectExportBook(root, true);
+                    Throws<InvalidOperationException>(() => symlinked.Target(linkRel), "M7: a symbolic link file is refused");
+                    symlinked.Try("block FB_Link", () => { File.WriteAllText(symlinked.Target(linkRel), "overwritten"); symlinked.Record(linkRel, true); }, null, linkRel);
+                    report = symlinked.Finish("Projekt1");
+                    Check(File.ReadAllText(linkTarget) == "external" && report.Errors.Count == 1 && report.Errors[0].Contains("symbolic link"), "M7: the external file stays, the error is reported");
+                }
+                else
+                {
+                    Console.WriteLine("SKIP M7: creating a symbolic link needs Developer Mode or admin rights.");
+                }
+            }
+            finally
+            {
+                if (File.Exists(linkFull)) File.Delete(linkFull);
+                File.Delete(linkTarget);
+            }
 
             // M6. A long file name containing ~1 is managed: its stale file is removed.
             ClearDir(root);
