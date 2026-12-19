@@ -25,8 +25,9 @@ namespace TiaOpennessMcp.Tia
 
         private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
 
-        // A path segment that looks like a Windows 8.3 short name (PUMP~1) can alias another file.
-        private static readonly Regex ShortNameSegment = new Regex(@"~\d", RegexOptions.Compiled);
+        // A path segment in the form of a Windows 8.3 short name (PRODUC~1, PUMP~12.S7D) can alias another file or
+        // folder: at most 6 characters, '~', digits, and an extension of at most 3 characters.
+        private static readonly Regex ShortNameSegment = new Regex(@"^[^.~]{1,6}~[0-9]{1,6}(\.[^.]{0,3})?$", RegexOptions.Compiled);
 
         private readonly string _root;
         // _root with exactly one trailing separator (also for a drive root), for containment checks.
@@ -53,10 +54,10 @@ namespace TiaOpennessMcp.Tia
             // The previous manifest is read before anything is written: it says which files this tool manages.
             string manifestPath = Path.Combine(_root, ManifestFileName);
             if (!File.Exists(manifestPath)) return;
-            string text;
+            byte[] bytes;
             try
             {
-                text = File.ReadAllText(manifestPath);
+                bytes = File.ReadAllBytes(manifestPath);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is SecurityException)
             {
@@ -66,6 +67,8 @@ namespace TiaOpennessMcp.Tia
             }
             try
             {
+                // Strict decoding: malformed UTF-8 makes the whole manifest invalid instead of being replaced silently.
+                string text = new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF');
                 using var doc = JsonDocument.Parse(text);
                 if (doc.RootElement.ValueKind != JsonValueKind.Object
                     || !doc.RootElement.TryGetProperty("files", out var arr) || arr.ValueKind != JsonValueKind.Array)
@@ -96,6 +99,23 @@ namespace TiaOpennessMcp.Tia
 
         public ProjectExportResult Report { get; }
         public string Root => _root;
+
+        /// <summary>
+        /// The full path an export step writes rel to, checked before anything is written: rel must be a canonical path
+        /// (a name in the form of an 8.3 short name such as PRODUC~1 could alias another folder or file) and no folder
+        /// below the export folder may be a junction or symbolic link. Throws InvalidOperationException otherwise (wrap
+        /// the step in Try with rel in keepOnFailure).
+        /// </summary>
+        public string Target(string rel)
+        {
+            string key = Normalize(rel);
+            if (!IsCanonicalInsideRoot(key))
+                throw new InvalidOperationException($"'{key}' is not written: a name in it has the form of a Windows 8.3 short name or is not a plain name, so it could stand for another file. Rename the object.");
+            string full = Full(key);
+            if (HasLinkBelowRoot(full))
+                throw new InvalidOperationException($"'{key}' is not written: a folder on its path is a junction or symbolic link.");
+            return full;
+        }
 
         public void Record(string rel, bool changed)
         {
@@ -144,6 +164,18 @@ namespace TiaOpennessMcp.Tia
         {
             string declarationRel = Normalize(baseRel + TiaManager.SdDeclarationExtension);
             string resourceRel = Normalize(baseRel + TiaManager.SdResourceExtension);
+            try
+            {
+                // Both paths are checked before anything is written or deleted (8.3 aliases, junctions).
+                Target(declarationRel);
+                Target(resourceRel);
+            }
+            catch
+            {
+                _keep.Add(declarationRel);
+                _keep.Add(resourceRel);
+                throw;
+            }
             var documents = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>(Full(declarationRel), declaration) };
             if (resources != null) documents.Add(new KeyValuePair<string, string>(Full(resourceRel), resources));
             var deletions = new List<string>();
@@ -279,7 +311,8 @@ namespace TiaOpennessMcp.Tia
             while (directory != null && (directory + Path.DirectorySeparatorChar).StartsWith(_rootPrefix, StringComparison.OrdinalIgnoreCase)
                    && directory.Length >= _rootPrefix.Length)
             {
-                if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return true;
+                // Folders that do not exist yet are created by the write itself and cannot be links.
+                if (Directory.Exists(directory) && (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return true;
                 directory = Path.GetDirectoryName(directory);
             }
             return false;

@@ -289,6 +289,8 @@ namespace TiaOpennessMcp.Tia
             string root = Path.GetFullPath(outputDirectory);
             Directory.CreateDirectory(root);
 
+            // Read once: the manifest gets this name even if the attached project changes while the export runs.
+            string projectName = _project!.Name;
             var book = new ProjectExportBook(root, removeStale);
             var report = book.Report;
 
@@ -334,7 +336,7 @@ namespace TiaOpennessMcp.Tia
                         {
                             Try($"block {block.Name}", () =>
                             {
-                                bool changed = ExportViaTemp(f => block.Export(f, ExportOptions.WithDefaults), Path.Combine(root, baseRel + ".xml"), NormalizeSimaticMl);
+                                bool changed = ExportViaTemp(f => block.Export(f, ExportOptions.WithDefaults), book.Target(baseRel + ".xml"), NormalizeSimaticMl);
                                 Record(baseRel + ".xml", changed);
                                 // The fallback is reported only once the SimaticML file was actually written.
                                 if (sdUnsupported != null)
@@ -347,7 +349,7 @@ namespace TiaOpennessMcp.Tia
                         {
                             Try($"SCL source {block.Name}", () =>
                             {
-                                bool changed = ExportViaTemp(f => plc.ExternalSourceGroup.GenerateSource(new[] { gs }, f, GenerateOptions.None), Path.Combine(root, baseRel + ".scl"));
+                                bool changed = ExportViaTemp(f => plc.ExternalSourceGroup.GenerateSource(new[] { gs }, f, GenerateOptions.None), book.Target(baseRel + ".scl"));
                                 Record(baseRel + ".scl", changed);
                             }, baseRel + ".scl");
                         }
@@ -364,7 +366,7 @@ namespace TiaOpennessMcp.Tia
                         string fileRel = typeBaseRel + ".xml";
                         report.Types++;
                         if (writeXml)
-                            Try($"type {type.Name}", () => Record(fileRel, ExportViaTemp(f => type.Export(f, ExportOptions.WithDefaults), Path.Combine(root, fileRel), NormalizeSimaticMl)), fileRel);
+                            Try($"type {type.Name}", () => Record(fileRel, ExportViaTemp(f => type.Export(f, ExportOptions.WithDefaults), book.Target(fileRel), NormalizeSimaticMl)), fileRel);
                         if (writeSd)
                             Try($"SIMATIC SD type {type.Name}", () => RecordSd(null, type, typeBaseRel), typeBaseRel + SdDeclarationExtension, typeBaseRel + SdResourceExtension);
                     }
@@ -378,7 +380,7 @@ namespace TiaOpennessMcp.Tia
                     {
                         string fileRel = JoinRel(plcDir, "tags", rel, SafeFileName(table.Name)) + ".xml";
                         report.TagTables++;
-                        Try($"tag table {table.Name}", () => Record(fileRel, ExportViaTemp(f => table.Export(f, ExportOptions.WithDefaults), Path.Combine(root, fileRel), NormalizeSimaticMl)), fileRel);
+                        Try($"tag table {table.Name}", () => Record(fileRel, ExportViaTemp(f => table.Export(f, ExportOptions.WithDefaults), book.Target(fileRel), NormalizeSimaticMl)), fileRel);
                     }
                     foreach (PlcTagTableUserGroup sub in group.Groups) Tags(sub, JoinRel(rel, SafeFileName(sub.Name)));
                 }
@@ -393,13 +395,13 @@ namespace TiaOpennessMcp.Tia
                         {
                             string fileRel = JoinRel(plcDir, "watch", rel, SafeFileName(t.Name)) + ".xml";
                             report.WatchTables++;
-                            Try($"watch table {t.Name}", () => Record(fileRel, ExportViaTemp(f => t.Export(f, ExportOptions.None), Path.Combine(root, fileRel), NormalizeSimaticMl)), fileRel);
+                            Try($"watch table {t.Name}", () => Record(fileRel, ExportViaTemp(f => t.Export(f, ExportOptions.None), book.Target(fileRel), NormalizeSimaticMl)), fileRel);
                         }
                         foreach (PlcForceTable t in force)
                         {
                             string fileRel = JoinRel(plcDir, "force", rel, SafeFileName(t.Name)) + ".xml";
                             report.WatchTables++;
-                            Try($"force table {t.Name}", () => Record(fileRel, ExportViaTemp(f => t.Export(f, ExportOptions.None), Path.Combine(root, fileRel), NormalizeSimaticMl)), fileRel);
+                            Try($"force table {t.Name}", () => Record(fileRel, ExportViaTemp(f => t.Export(f, ExportOptions.None), book.Target(fileRel), NormalizeSimaticMl)), fileRel);
                         }
                         foreach (var g in groups)
                             Watch(g.WatchTables, g.ForceTables, g.Groups.Cast<PlcWatchAndForceTableUserGroup>(), JoinRel(rel, SafeFileName(g.Name)));
@@ -414,14 +416,14 @@ namespace TiaOpennessMcp.Tia
                 {
                     var provider = GetCaxProvider();
                     TransferResult? cax = null;
-                    bool changed = ExportViaTemp(f => { cax = provider.Export(_project!, f); }, Path.Combine(root, "hardware", "project.aml"), NormalizeAml);
+                    bool changed = ExportViaTemp(f => { cax = provider.Export(_project!, f); }, book.Target("hardware/project.aml"), NormalizeAml);
                     Record("hardware/project.aml", changed);
                     if (cax != null && cax.State == TransferResultState.Error)
                         report.Errors.Add("hardware AML: CAx export reported errors: " + string.Join(" | ", FlattenCaxMessages(cax.Messages).Take(10)));
                 }, "hardware/project.aml");
             }
 
-            return book.Finish(_project!.Name);
+            return book.Finish(projectName);
         }
 
         #endregion
