@@ -39,7 +39,7 @@ namespace TiaOpennessMcp.Tia
                 string directory = Path.Combine(Path.GetTempPath(), "tia_mcp_libsd_" + Guid.NewGuid().ToString("N"));
                 string? target = inline ? null : Path.GetFullPath(outputDirectory!);
                 Directory.CreateDirectory(directory);
-                if (target != null) Directory.CreateDirectory(target);
+                // output_directory and its subfolders are only created when the export is published.
                 try
                 {
                     string baseName = SafeFileName(type.Name);
@@ -139,7 +139,6 @@ namespace TiaOpennessMcp.Tia
             {
                 string relative = file.FullName.Substring(source.Length).TrimStart('\\', '/');
                 string written = Path.Combine(target, relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(written)!);
                 documents.Add(new KeyValuePair<string, byte[]>(written, File.ReadAllBytes(file.FullName)));
                 targets.Add(Path.GetFullPath(written));
             }
@@ -149,6 +148,7 @@ namespace TiaOpennessMcp.Tia
                 .Select(ext => Path.GetFullPath(Path.Combine(target, baseName + ext)))
                 .Where(path => !targets.Contains(path) && File.Exists(path))
                 .ToList();
+            // Folders are created by the writer, after the checks above.
             WriteDocumentBytesAtomically(documents, deletions, replace, delete);
             return deletions;
         }

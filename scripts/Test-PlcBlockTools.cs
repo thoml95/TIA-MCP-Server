@@ -1784,6 +1784,24 @@ internal static class PlcBlockToolTests
         Publish(source, target, "Pump", true, null, null);
         Check(File.ReadAllBytes(Path.Combine(target, "Pump.s7dcl")).SequenceEqual(dclBytes) && File.ReadAllBytes(Path.Combine(target, "Pump.libint")).SequenceEqual(intBytes), "L3f: bytes are kept exactly");
 
+        // L3g: equal text, different encoding: the change is detected by bytes and the export's bytes win.
+        foreach (string file in Directory.GetFiles(source)) File.Delete(file);
+        File.WriteAllBytes(Path.Combine(source, "Pump.s7dcl"), new byte[] { 0xEF, 0xBB, 0xBF, 0x46, 0x42 });
+        SeedLibraryTarget(target);
+        File.WriteAllBytes(Path.Combine(target, "Pump.s7dcl"), new byte[] { 0x46, 0x42 });
+        Publish(source, target, "Pump", true, null, null);
+        Check(File.ReadAllBytes(Path.Combine(target, "Pump.s7dcl")).Length == 5, "L3g: same text with a BOM is a change and is written");
+
+        // L3h: a refused export into an absent folder creates no folder (also not for nested metadata files).
+        foreach (string file in Directory.GetFiles(source)) File.Delete(file);
+        string nested = Path.Combine(source, "meta");
+        Directory.CreateDirectory(nested);
+        File.WriteAllText(Path.Combine(nested, "Pump.libint"), "int");
+        string absent = Path.Combine(dir, "absent-target");
+        Throws<InvalidOperationException>(() => Publish(source, absent, "Pump", true, null, null), "L3h: an SD export without .s7dcl is refused", "wrote no Pump.s7dcl");
+        Check(!Directory.Exists(absent), "L3h: no output folder is created");
+        Directory.Delete(nested, true);
+
         Check(SimaticSdLogic.IsSdFormat("SimaticSD") && !SimaticSdLogic.IsSdFormat("SimaticML") && !SimaticSdLogic.IsSdFormat("SCL") && !SimaticSdLogic.IsSdFormat(null), "L3: SD format detection");
         Check(SimaticSdLogic.IsFailedTransferState("Error") && SimaticSdLogic.IsFailedTransferState("Failure") && !SimaticSdLogic.IsFailedTransferState("Success") && !SimaticSdLogic.IsFailedTransferState("Warning"), "L3: failed transfer states");
 

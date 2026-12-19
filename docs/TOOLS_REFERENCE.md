@@ -2644,7 +2644,7 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   (for example an `.s7res` after the last comment was removed) is deleted in the same unit and listed in `Messages`;
   other files in the folder are not touched. Files are published byte-identical (no re-encoding, so `.libint` hashes
   still match). A failed export (state `Error`) or an SD export without the `.s7dcl` changes nothing in
-  `output_directory`. With another `export_format` (SimaticML, SCL) no SD document is removed.
+  `output_directory` and does not create it or any subfolder. With another `export_format` (SimaticML, SCL) no SD document is removed.
 - An explicit `version` that two versions of the type share is refused instead of picking one of them.
 
 ### `tia_create_library_type_from_sd`
