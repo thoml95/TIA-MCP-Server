@@ -34,6 +34,7 @@ namespace TiaMcpTray
         public int? TiaPid { get; set; }
         public string ProjectName { get; set; } = "";
         public string ProjectPath { get; set; } = "";
+        public string ProjectError { get; set; } = "";
         public bool PlcSimConnected { get; set; }
         public string PlcSimInstance { get; set; } = "";
         public int ToolCount { get; set; }
@@ -60,6 +61,11 @@ namespace TiaMcpTray
             var root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
             if (root == null) throw new FormatException("status is not a JSON object");
 
+            if (Str(root, "server") != "TiaOpennessMcp")
+            {
+                throw new FormatException("the answer is not from TiaOpennessMcp (is another program using the port?)");
+            }
+
             var s = new StatusSnapshot { Outcome = PollOutcome.Ok };
             s.Version = Str(root, "version");
             s.Mode = Str(root, "mode");
@@ -68,6 +74,7 @@ namespace TiaMcpTray
             s.TiaPid = root.TryGetValue("attachedPid", out object pid) && pid != null ? Convert.ToInt32(pid) : (int?)null;
             s.ProjectName = Str(root, "projectName");
             s.ProjectPath = Str(root, "projectPath");
+            s.ProjectError = Str(root, "projectError");
             s.ToolCount = (int)Num(root, "toolCount");
             s.ActiveSseSessions = (int)Num(root, "activeSseSessions");
             s.UptimeSeconds = Num(root, "uptimeSeconds");

@@ -32,7 +32,13 @@ namespace TiaOpennessMcp.Server
         private static string? _lastErrorMessage;
         private static DateTime? _lastErrorAtUtc;
 
-        public static DateTime StartedUtc { get; } = DateTime.UtcNow;
+        public static DateTime StartedUtc { get; } = ProcessStartUtc();
+
+        private static DateTime ProcessStartUtc()
+        {
+            try { return System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime(); }
+            catch { return DateTime.UtcNow; }
+        }
 
         public static void RecordHttpRequest() => Interlocked.Increment(ref _httpRequests);
 
@@ -40,7 +46,10 @@ namespace TiaOpennessMcp.Server
 
         public static void ToolCallStarted() => Interlocked.Increment(ref _toolCallsInProgress);
 
-        /// <summary>Records one finished tool call. Call once per <see cref="ToolCallStarted"/>.</summary>
+        /// <summary>
+        /// Records one finished tool call. Call once per <see cref="ToolCallStarted"/>. Pass only registered
+        /// tool names (the caller maps unknown names to one placeholder), so clients cannot grow the table.
+        /// </summary>
         public static void ToolCallFinished(string toolName, long durationMs, bool isError, string? errorMessage)
         {
             Interlocked.Decrement(ref _toolCallsInProgress);

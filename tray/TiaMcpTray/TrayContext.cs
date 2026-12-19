@@ -33,6 +33,7 @@ namespace TiaMcpTray
         private TrayView _view;
         private StatusForm _details;
         private bool _polling;
+        private int _generation; // bumped when the managed process changes; older poll results are dropped
         private bool _launchDecisionPending;
         private bool _userStopped;
         private bool _gaveUp;
@@ -246,12 +247,19 @@ namespace TiaMcpTray
             _polling = true;
             try
             {
-                string token = ServerLocation.ReadToken();
-                _last = await _client.PollAsync(_location.StatusUrl, token);
-
-                if (_last.Outcome == PollOutcome.Ok && !_server.IsRunning && _last.ProcessId > 0)
+                int generation = _generation;
+                var result = await _client.PollAsync(_location.StatusUrl, PollToken());
+                if (generation != _generation || _exiting)
                 {
-                    // A server is already running (started before the tray, or the tray restarted).
+                    return; // the server exited or was started while this poll ran
+                }
+                _last = result;
+
+                if (_last.Outcome == PollOutcome.Ok && !_server.IsRunning && _last.ProcessId > 0 &&
+                    string.Equals(_last.Mode, "Http", StringComparison.OrdinalIgnoreCase))
+                {
+                    // A standalone HTTP server is already running (started before the tray, or the tray
+                    // restarted). Servers in HttpAndStdio mode belong to an MCP client and are only shown.
                     if (_server.TryAdopt(_last.ProcessId, _location.ExePath))
                     {
                         _userStopped = false;
@@ -262,10 +270,11 @@ namespace TiaMcpTray
                 if (_launchDecisionPending)
                 {
                     _launchDecisionPending = false;
-                    bool reachable = _last.Outcome == PollOutcome.Ok || _last.Outcome == PollOutcome.Unauthorized || _last.Outcome == PollOutcome.Timeout;
-                    if (!reachable && !_server.IsRunning)
+                    if (_last.Outcome == PollOutcome.Unreachable && !_server.IsRunning)
                     {
+                        _polling = false;
                         await StartServerAsync(userAction: false);
+                        return;
                     }
                 }
             }
@@ -274,6 +283,21 @@ namespace TiaMcpTray
                 _polling = false;
             }
             Refresh();
+        }
+
+        /// <summary>The token is only sent when the server requires one.</summary>
+        private string PollToken() => _location.RequireBearerToken ? ServerLocation.ReadToken() : "";
+
+        /// <summary>
+        /// True when something already answers on the status URL (any answer, also 401, 500 or a
+        /// timeout after the port accepted the connection). Starting a second server would fail to bind.
+        /// </summary>
+        private async Task<bool> EndpointBusyAsync()
+        {
+            var probe = await _client.PollAsync(_location.StatusUrl, PollToken());
+            if (probe.Outcome == PollOutcome.Unreachable) return false;
+            _last = probe;
+            return true;
         }
 
         private TrayView BuildView()
@@ -311,7 +335,12 @@ namespace TiaMcpTray
             switch (s?.Outcome)
             {
                 case PollOutcome.Ok:
-                    if (s.TiaConnected)
+                    if (s.TiaConnected && (!string.IsNullOrEmpty(s.ProjectError) || string.IsNullOrEmpty(s.ProjectName)))
+                    {
+                        v.State = TrayState.Yellow;
+                        v.Headline = "TIA Portal project not readable";
+                    }
+                    else if (s.TiaConnected)
                     {
                         v.State = TrayState.Green;
                         v.Headline = "Connected to TIA Portal";
@@ -459,8 +488,22 @@ namespace TiaMcpTray
                 return;
             }
 
+            if (await EndpointBusyAsync())
+            {
+                TrayLog.Write($"Not starting: {_location.StatusUrl} already answers ({_last.Outcome}).");
+                if (userAction)
+                {
+                    MessageBox.Show($"Something already answers on {_location.BaseUrl} ({_last.Outcome}). Not starting a second server.",
+                        "TIA MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                Refresh();
+                return;
+            }
+            if (_server.IsRunning || _exiting) return;
+
             try
             {
+                _generation++;
                 _server.Start(_location, _settings.ServerArguments, token);
                 _userStopped = false;
             }
@@ -487,7 +530,13 @@ namespace TiaMcpTray
             {
                 if (_server.IsRunning)
                 {
-                    await _server.StopAsync(StopTimeout);
+                    bool wasOwned = _server.IsOwned;
+                    if (!await _server.StopAsync(StopTimeout) && !wasOwned)
+                    {
+                        MessageBox.Show(
+                            "The adopted server did not accept the shutdown request. Stop it where it was started.",
+                            "TIA MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
                 }
                 else if (_last != null && _last.Outcome == PollOutcome.Ok && _last.ProcessId > 0)
                 {
@@ -516,6 +565,8 @@ namespace TiaMcpTray
         private void OnServerExited(int? exitCode, bool expected)
         {
             if (_exiting) return;
+            _generation++;
+            _last = null; // the snapshot belonged to the process that just exited
             if (expected || _userStopped)
             {
                 Refresh();

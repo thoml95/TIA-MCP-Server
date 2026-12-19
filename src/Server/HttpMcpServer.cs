@@ -29,6 +29,9 @@ namespace TiaOpennessMcp.Server
         private readonly DateTime _startTime = DateTime.UtcNow;
         private bool _isRunning;
 
+        /// <summary>True once the HTTP listener accepts requests (on the configured host or the 127.0.0.1 fallback).</summary>
+        public bool IsListening => _isRunning;
+
         public HttpMcpServer(ServerConfig config, ToolRegistry toolRegistry)
         {
             _config = config;
@@ -284,6 +287,7 @@ namespace TiaOpennessMcp.Server
 
             string projectName = "";
             string projectPath = "";
+            string? projectError = null;
             try
             {
                 projectName = tia.CurrentProject?.Name ?? "";
@@ -291,7 +295,9 @@ namespace TiaOpennessMcp.Server
             }
             catch (Exception ex)
             {
-                // The project object can go stale when TIA Portal closes it; /status must still answer.
+                // The project object can go stale when TIA Portal closes it; /status must still answer and
+                // say that the attachment is not usable instead of reporting a healthy connection.
+                projectError = ex.Message;
                 Console.Error.WriteLine($"[HttpMcpServer] Status: could not read the project: {ex.Message}");
             }
 
@@ -306,6 +312,7 @@ namespace TiaOpennessMcp.Server
                 attachedPid = tia.AttachedProcessId,
                 projectName,
                 projectPath,
+                projectError,
                 plcsim = ReadPlcSimStatus(),
                 toolCount = _toolRegistry.GetTools().Count,
                 activeSseSessions = _sessions.Count,

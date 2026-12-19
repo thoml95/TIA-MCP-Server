@@ -23,10 +23,20 @@ namespace TiaMcpTray
         public static ServerLocation Resolve(TraySettings settings)
         {
             var loc = new ServerLocation { ExePath = FindExe(settings.ServerExePath) };
-            loc.ReadServerConfig();
-            if (!string.IsNullOrEmpty(settings.StatusUrl))
+            ParseArguments(settings.ServerArguments, out string configArg, out int? portArg);
+            loc.ReadServerConfig(configArg);
+            if (portArg.HasValue)
             {
-                loc.StatusUrl = settings.StatusUrl;
+                // Same rule as the server: --port replaces the host with http://localhost:<port>/.
+                loc.Port = portArg.Value;
+                loc.BaseUrl = $"http://localhost:{portArg.Value}/";
+                loc.StatusUrl = loc.BaseUrl + "status";
+            }
+            if (!string.IsNullOrEmpty(settings.StatusUrl) && Uri.TryCreate(settings.StatusUrl, UriKind.Absolute, out Uri statusUri))
+            {
+                loc.StatusUrl = statusUri.ToString();
+                loc.BaseUrl = statusUri.GetLeftPart(UriPartial.Authority) + "/";
+                loc.Port = statusUri.Port;
             }
             return loc;
         }
@@ -69,7 +79,35 @@ namespace TiaMcpTray
             return Path.GetFullPath(candidates[0]);
         }
 
-        private void ReadServerConfig()
+        /// <summary>Reads --config/-c and --port/-p from the server arguments (quotes allowed).</summary>
+        private static void ParseArguments(string arguments, out string config, out int? port)
+        {
+            config = null;
+            port = null;
+            var tokens = new List<string>();
+            var current = new System.Text.StringBuilder();
+            bool quoted = false;
+            foreach (char c in arguments ?? "")
+            {
+                if (c == '"') { quoted = !quoted; continue; }
+                if (char.IsWhiteSpace(c) && !quoted)
+                {
+                    if (current.Length > 0) { tokens.Add(current.ToString()); current.Clear(); }
+                    continue;
+                }
+                current.Append(c);
+            }
+            if (current.Length > 0) tokens.Add(current.ToString());
+
+            for (int i = 0; i < tokens.Count - 1; i++)
+            {
+                string arg = tokens[i].ToLowerInvariant();
+                if ((arg == "--port" || arg == "-p") && int.TryParse(tokens[i + 1], out int p)) port = p;
+                if (arg == "--config" || arg == "-c") config = tokens[i + 1];
+            }
+        }
+
+        private void ReadServerConfig(string configArg)
         {
             if (!ExeExists)
             {
@@ -77,8 +115,15 @@ namespace TiaMcpTray
                 return;
             }
 
-            // Same lookup order as the server for the default case: config.json next to the exe.
-            string configPath = Path.Combine(Path.GetDirectoryName(ExePath) ?? "", "config.json");
+            // Same lookup as the server: --config if that file exists (relative to the server folder,
+            // which is the working directory the tray starts it in), else config.json next to the exe.
+            string exeDir = Path.GetDirectoryName(ExePath) ?? "";
+            string configPath = Path.Combine(exeDir, "config.json");
+            if (!string.IsNullOrEmpty(configArg))
+            {
+                string explicitPath = Path.IsPathRooted(configArg) ? configArg : Path.Combine(exeDir, configArg);
+                if (File.Exists(explicitPath)) configPath = explicitPath;
+            }
             if (!File.Exists(configPath))
             {
                 ConfigNote = "config.json not found, using defaults";

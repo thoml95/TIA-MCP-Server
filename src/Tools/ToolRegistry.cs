@@ -54,7 +54,7 @@ namespace TiaOpennessMcp.Tools
                 timer.Stop();
                 bool isError = result == null || result.IsError;
                 TiaOpennessMcp.Server.ServerStats.ToolCallFinished(
-                    toolName, timer.ElapsedMilliseconds, isError, isError ? FirstText(result) : null);
+                    _handlers.ContainsKey(toolName) ? toolName : "(unknown tool)", timer.ElapsedMilliseconds, isError, isError ? FirstText(result) : null);
             }
         }
 

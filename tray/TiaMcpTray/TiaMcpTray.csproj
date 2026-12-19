@@ -12,6 +12,7 @@
     <RootNamespace>TiaMcpTray</RootNamespace>
     <LangVersion>9.0</LangVersion>
     <Nullable>disable</Nullable>
+    <Prefer32Bit>false</Prefer32Bit>
     <AssemblyVersion>3.1.0.0</AssemblyVersion>
     <FileVersion>3.1.0.0</FileVersion>
     <Version>3.1.0</Version>

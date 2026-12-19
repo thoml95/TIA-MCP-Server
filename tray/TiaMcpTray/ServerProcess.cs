@@ -56,10 +56,8 @@ namespace TiaMcpTray
                 throw new FileNotFoundException("TiaOpennessMcp.exe not found. Build the server or set ServerExePath in the tray settings.", location.ExePath);
             }
 
-            Encoding consoleEncoding;
-            try { consoleEncoding = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage); }
-            catch { consoleEncoding = Encoding.Default; }
-
+            // TIA_MCP_UTF8_OUTPUT=1 makes the server write UTF-8 to the redirected streams.
+            var utf8 = new UTF8Encoding(false);
             var psi = new ProcessStartInfo(location.ExePath, arguments)
             {
                 UseShellExecute = false,
@@ -67,17 +65,18 @@ namespace TiaMcpTray
                 WorkingDirectory = Path.GetDirectoryName(location.ExePath) ?? "",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                StandardOutputEncoding = consoleEncoding,
-                StandardErrorEncoding = consoleEncoding
+                StandardOutputEncoding = utf8,
+                StandardErrorEncoding = utf8
             };
+            psi.EnvironmentVariables["TIA_MCP_UTF8_OUTPUT"] = "1";
             if (!string.IsNullOrEmpty(token))
             {
                 psi.EnvironmentVariables[ServerLocation.TokenVariable] = token;
             }
 
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            process.OutputDataReceived += (s, e) => OnOutput(e.Data);
-            process.ErrorDataReceived += (s, e) => OnOutput(e.Data);
+            process.OutputDataReceived += (s, e) => OnOutput(process, e.Data);
+            process.ErrorDataReceived += (s, e) => OnOutput(process, e.Data);
             process.Exited += (s, e) => OnProcessExited(process);
 
             LastStartupError = "";
@@ -99,12 +98,14 @@ namespace TiaMcpTray
             try
             {
                 var process = Process.GetProcessById(pid);
+                // Fail closed: adopt only when the executable path is readable and is the expected one.
                 string path = "";
                 try { path = process.MainModule?.FileName ?? ""; } catch { }
-                bool sameExe = path.Length > 0
-                    ? string.Equals(Path.GetFullPath(path), Path.GetFullPath(expectedExePath), StringComparison.OrdinalIgnoreCase)
-                    : string.Equals(process.ProcessName, Path.GetFileNameWithoutExtension(ServerLocation.ServerExeName), StringComparison.OrdinalIgnoreCase);
-                if (!sameExe) return false;
+                if (path.Length == 0 ||
+                    !string.Equals(Path.GetFullPath(path), Path.GetFullPath(expectedExePath), StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
 
                 process.EnableRaisingEvents = true;
                 process.Exited += (s, e) => OnProcessExited(process);
@@ -126,13 +127,18 @@ namespace TiaMcpTray
             }
         }
 
-        /// <summary>Asks the server to shut down cleanly, then kills it after the timeout.</summary>
-        public async Task StopAsync(TimeSpan timeout)
+        /// <summary>
+        /// Asks the server to shut down cleanly. A server the tray started is killed after the timeout;
+        /// an adopted one never is. Returns true when the process has exited.
+        /// </summary>
+        public async Task<bool> StopAsync(TimeSpan timeout)
         {
             var process = _process;
-            if (process == null) return;
+            if (process == null) return true;
             _stopRequested = true;
-            await StopProcessAsync(process, timeout, allowKill: true).ConfigureAwait(false);
+            bool exited = await StopProcessAsync(process, timeout, allowKill: IsOwned).ConfigureAwait(false);
+            if (!exited) _stopRequested = false;
+            return exited;
         }
 
         /// <summary>
@@ -181,7 +187,7 @@ namespace TiaMcpTray
                 TrayLog.Write($"Shutdown event for PID {pid} not usable: {ex.Message}");
             }
 
-            bool exited = signalled && await Task.Run(() => process.WaitForExit((int)timeout.TotalMilliseconds)).ConfigureAwait(false);
+            bool exited = signalled && await Task.Run(() => WaitForExitSafe(process, (int)timeout.TotalMilliseconds)).ConfigureAwait(false);
             if (exited) return true;
             if (!allowKill) return false;
 
@@ -189,17 +195,38 @@ namespace TiaMcpTray
                 ? $"Server PID {pid} did not exit within {timeout.TotalSeconds:0} s, killing it."
                 : $"Server PID {pid} has no shutdown event (older build), killing it.");
             try { process.Kill(); } catch (Exception ex) { TrayLog.Write($"Kill failed: {ex.Message}"); }
-            return await Task.Run(() => process.WaitForExit(5000)).ConfigureAwait(false);
+            return await Task.Run(() => WaitForExitSafe(process, 5000)).ConfigureAwait(false);
         }
 
-        private void OnOutput(string line)
+        /// <summary>WaitForExit that treats an exited or released process as exited.</summary>
+        private static bool WaitForExitSafe(Process process, int milliseconds)
+        {
+            try { return process.WaitForExit(milliseconds); }
+            catch (InvalidOperationException) { return true; }
+            catch (System.ComponentModel.Win32Exception) { return true; }
+        }
+
+        private void OnOutput(Process source, string line)
         {
             if (line == null) return;
             TrayLog.WriteServer(line);
             if (line.Contains("[Program] Failed to start HTTP server:") || line.Contains("Fallback listener failed:"))
             {
-                int colon = line.IndexOf(':');
-                LastStartupError = colon >= 0 ? line.Substring(colon + 1).Trim() : line.Trim();
+                int colon = line.IndexOf(": ", StringComparison.Ordinal);
+                string message = colon >= 0 ? line.Substring(colon + 2).Trim() : line.Trim();
+                // Output can arrive after the process was replaced: only the current process may set the error.
+                void Apply()
+                {
+                    if (ReferenceEquals(source, _process)) LastStartupError = message;
+                }
+                try
+                {
+                    if (_ui.InvokeRequired) _ui.BeginInvoke((Action)Apply, null);
+                    else Apply();
+                }
+                catch
+                {
+                }
             }
         }
 
@@ -215,7 +242,7 @@ namespace TiaMcpTray
                 _process = null;
                 StartedAt = null;
                 TrayLog.Write($"Server exited (code {(code.HasValue ? code.Value.ToString() : "unknown")}, {(expected ? "requested" : "unexpected")}).");
-                try { process.Dispose(); } catch { }
+                // Not disposed here: a Stop may still be waiting on this Process object on a worker thread.
                 Exited?.Invoke(code, expected);
             }
 

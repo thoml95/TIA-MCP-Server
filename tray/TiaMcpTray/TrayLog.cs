@@ -12,6 +12,7 @@ namespace TiaMcpTray
     {
         private const int KeepDays = 14;
         private static readonly object Gate = new object();
+        private static DateTime _cleanedOn = DateTime.MinValue;
 
         public static string Directory => Path.Combine(TraySettings.DataDirectory, "logs");
 
@@ -31,6 +32,11 @@ namespace TiaMcpTray
             {
                 lock (Gate)
                 {
+                    if (_cleanedOn != DateTime.Today)
+                    {
+                        _cleanedOn = DateTime.Today; // a new day starts a new file: drop old ones
+                        DeleteOldFiles();
+                    }
                     System.IO.Directory.CreateDirectory(Directory);
                     File.AppendAllText(CurrentFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {line}{Environment.NewLine}", Encoding.UTF8);
                 }
