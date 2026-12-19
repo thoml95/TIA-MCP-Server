@@ -50,6 +50,9 @@ namespace TiaOpennessMcp.Tia
 
                 PlcTypeLocation target = candidates[selection.Index];
                 string targetPath = BuildResultPath(target.GroupPath, target.Name);
+                string? testInstance = InWorkTestInstanceError(target.Type, target.Name);
+                if (testInstance != null)
+                    return PlcMutationResult.FailureOutcome(operation, "in_work_library_instance", plc.Name, target.Name, target.GroupPath, testInstance);
                 mutationStarted = true;
                 target.Type.Delete();
 

@@ -2534,6 +2534,7 @@ namespace TiaOpennessMcp.Tools
             RegisterPlcCompareTools();
             RegisterPlcSimInstanceTools();
             RegisterLibraryTools();
+            RegisterLibrarySdTools();
             RegisterEngineeringTools();
         }
 

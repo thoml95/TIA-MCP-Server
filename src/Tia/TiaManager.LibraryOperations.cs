@@ -296,10 +296,8 @@ namespace TiaOpennessMcp.Tia
             var versions = type.Versions.Cast<LibraryTypeVersion>().ToList();
             if (!string.IsNullOrWhiteSpace(version))
             {
-                if (!Version.TryParse(version!.Trim().TrimStart('V', 'v'), out Version? wanted))
-                    throw new ArgumentException($"version '{version}' is not a version number such as 1.0.2.");
-                return versions.FirstOrDefault(v => v.VersionNumber == wanted)
-                    ?? throw new ArgumentException($"'{type.Name}' has no version {wanted}. Versions: {string.Join(", ", versions.Select(v => v.VersionNumber))}.");
+                // Two versions with one number (possible in TIA Portal) must not let one of them be picked silently.
+                return LibrarySdFlow.ResolveVersionByNumber(versions, v => v.VersionNumber, type.Name, version!);
             }
             var committed = versions.Where(v => v.State == LibraryTypeVersionState.Committed).ToList();
             return committed.FirstOrDefault(v => SafeBool(() => v.IsDefault))

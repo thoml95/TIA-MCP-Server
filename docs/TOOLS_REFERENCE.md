@@ -1,5 +1,5 @@
 # Siemens TIA Portal V21 Openness MCP Server
-## Complete Tools Reference Dictionary (191 Tools)
+## Complete Tools Reference Dictionary (194 Tools)
 
 **Protocol Specification:** Model Context Protocol (MCP) JSON-RPC 2.0  
 **Transport Binding:** HTTP (`POST /mcp`), SSE (`GET /sse`), stdio  
@@ -26,7 +26,7 @@
 | **12** | [Technology Objects](#category-12-technology-objects-4-tools) | 4 | `tia_list_technology_objects`, `tia_get_technology_object_parameters`, `tia_create_technology_object`, `tia_set_technology_object_parameters` |
 | **13** | [PLC Download, Upload & Compare](#category-13-plc-download-upload--compare-5-tools) | 5 | `plc_list_download_targets`, `plc_download`, `plc_compare_online`, `plc_compare`, `plc_upload` |
 | **14** | [PLCSIM Advanced Instances](#category-14-plcsim-advanced-instances-5-tools) | 5 | `plcsim_create_instance`, `plcsim_set_power`, `plcsim_delete_instance`, `plcsim_archive_storage`, `plcsim_retrieve_storage` |
-| **15** | [Library Operations](#category-15-library-operations-5-tools) | 5 | `tia_list_library_content`, `tia_instantiate_library_type`, `tia_instantiate_master_copy`, `tia_library_update_check`, `tia_update_project_from_library` |
+| **15** | [Library Operations](#category-15-library-operations-8-tools) | 8 | `tia_list_library_content`, `tia_instantiate_library_type`, `tia_instantiate_master_copy`, `tia_library_update_check`, `tia_update_project_from_library`, `tia_export_library_type_sd`, `tia_create_library_type_from_sd`, `tia_delete_library_type` |
 | **16** | [PLC Tags, Watch & Force Tables](#category-16-plc-tags-watch--force-tables-8-tools) | 8 | `tia_create_plc_tag`, `tia_update_plc_tag`, `tia_delete_plc_tag`, `tia_list_watch_tables`, `tia_get_watch_table`, `tia_create_watch_table`, `tia_set_watch_table_rows`, `tia_delete_watch_table` |
 | **17** | [Safety & CPU Diagnostics (read-only)](#category-17-safety--cpu-diagnostics-read-only-2-tools) | 2 | `tia_get_safety_info`, `plc_online_get_diagnostics` |
 | **18** | [Software Units & Version Control Interface](#category-18-software-units--version-control-interface-9-tools) | 9 | `tia_list_software_units`, `tia_create_software_unit`, `tia_update_software_unit`, `tia_delete_software_unit`, `vci_list_workspaces`, `vci_create_workspace`, `vci_export_object`, `vci_synchronize`, `vci_delete_workspace` |
@@ -363,7 +363,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
 ---
 
 ### 15. `tia_delete_block`
-- **Description:** Deletes a program block (OB/FB/FC/DB) from the PLC. The output is text. If the name belongs to a PLC data type, the error points to `tia_delete_plc_type`.
+- **Description:** Deletes a program block (OB/FB/FC/DB) from the PLC. The output is text. If the name belongs to a PLC data type, the error points to `tia_delete_plc_type`. The test instance of an in-work library type version is refused, because TIA Portal would block the call with a modal dialog; release or discard the version first (`tia_delete_library_type`).
 - **Parameters:**
   | Parameter | Type | Required | Default | Description |
   | :--- | :---: | :---: | :---: | :--- |
@@ -476,6 +476,7 @@ The bundled Openness assemblies cover authoring APIs, not the complete WinCC Uni
   | `plc_name` | string | No | null | Exact PLC software name; required when the project has several PLCs. |
   | `group_path` | string | No | null | Exact type folder, e.g. `"HMI/Manual"`. Omit to search all folders; `""` means the root folder only. |
 - Program blocks are deleted with `tia_delete_block`. Objects inside S7-1500 software units are not searched.
+- The test instance of an in-work library type version is refused (status `in_work_library_instance`), because TIA Portal would block the call with a modal dialog; release or discard the version first (`tia_delete_library_type`).
 - **Not verified against a live TIA Portal:** what TIA does when the type is still in use, and the exact message.
 
 ### `tia_set_block_attribute`
@@ -2577,9 +2578,9 @@ name, independent of `plcsim_connect`. A new instance is reached from TIA Portal
 
 ---
 
-## Category 15: Library Operations (5 Tools)
+## Category 15: Library Operations (8 Tools)
 
-`library` selects the library in all five tools: `project` (default) for the project library, or the exact name or
+`library` selects the library in the first five tools: `project` (default) for the project library, or the exact name or
 full file path of a global library (`tia_list_global_libraries`). A global library that is not open is opened
 read-only for the call and closed again. Opening a library is not allowed inside a TIA Portal transaction, so the
 changing tools open the library first and then run their project changes as one transaction (one undo step, nothing
@@ -2619,6 +2620,97 @@ kept on an error).
   types), `delete_unused_versions` (default `false`), `confirm`.
 - From a global library: `ForceUpdateMode.SetOnlyHigherUpdatedVersionAsDefault` and
   `StructureConflictResolutionMode.CancelIfStructureConflicts`. Compile afterwards.
+
+The three SIMATIC SD library tools work with the project library only (no `library` parameter).
+
+### `tia_export_library_type_sd`
+- Read-only for the project. Exports one type version (`LibraryTypeVersion.ExportAsDocuments`) as SIMATIC SD:
+  `<type>.s7dcl` and, when there are multilingual texts, `<type>.s7res`. `include_version_info: true`
+  (`LibraryExportOptions.WithLibraryVersionInfoFile`) adds `<type>.libinfo` (type GUID, version number, author,
+  default/in-work flag) and `<type>.libint` (document hashes and dependencies).
+- **Parameters:** `type_id` (preferred) or `type_name`, `version` (any state; default: default version, else highest
+  released, else highest), `output_directory` (fully qualified; without it the documents are returned inline up to
+  2 MiB each and nothing is kept), `include_version_info` (default `false`), `export_format` (default: the
+  `SimaticSD` entry of `GetSupportedExportFormats`, which in V21 also lists `SimaticML…` and `SCL` or `UDT`).
+- **Returns:** `Library`, `TypeName`, `TypeId`, `TypeKind`, `Version`, `VersionState`, `Format`,
+  `SupportedFormats`, `State`, `OutputDirectory`, `Documents[]` (`FileName`, `Bytes`, `Path` or `Content`),
+  `Messages` (TIA Portal's messages for a non-success state, and the documents removed from `output_directory`).
+- TIA Portal V21 refuses type versions of a global library ("Cannot export a version of a type in the global
+  library"); copy the type into the project library first. Serialized, not wrapped in a transaction.
+- TIA Portal refuses to export over existing files ("already exists"), so the export always goes into an own
+  temporary folder; with `output_directory` the document set is then published as one unit: new contents go to
+  temporary files and the previous files are backed up, so when any file cannot be replaced (for example a locked
+  `.s7res`) all previous documents are restored and the error is reported; a new declaration never stands next to
+  old resources. A previous `<type>.s7dcl`, `.s7res`, `.libinfo` or `.libint` that the new export does not contain
+  (for example an `.s7res` after the last comment was removed) is deleted in the same unit and listed in `Messages`;
+  other files in the folder are not touched. Files are published byte-identical (no re-encoding, so `.libint` hashes
+  still match). A failed export (state `Error`) or an SD export without the `.s7dcl` changes nothing in
+  `output_directory` and does not create it or any subfolder. With another `export_format` (SimaticML, SCL) no SD document is removed.
+- An explicit `version` that two versions of the type share is refused instead of picking one of them.
+
+### `tia_create_library_type_from_sd`
+- Creates a type (`mode: "type"`, `LibraryTypeComposition.CreateFromDocuments`) or a new version of an existing type
+  (`mode: "version"`, `LibraryTypeVersionComposition.CreateFromDocuments`) from SIMATIC SD documents.
+- TIA Portal needs a PLC group as target environment (the block group for an FB/FC, the PLC data type group for a
+  UDT; without a target it answers "The selected target is invalid"). It creates or updates the object there as the
+  **test instance** of the new version, which is in work. A new type is refused when the PLC already has an object
+  of that name.
+- **Parameters:** `mode` (required: `type`, `version`), `s7dcl_content` (+ optional `s7res_content`) or `directory`
+  with `file_name` (document name without extension, e.g. a folder written by `tia_export_library_type_sd`; dots are
+  part of the name, so `Pump.v2` reads `Pump.v2.s7dcl`/`Pump.v2.s7res`, a trailing `.s7dcl` is removed and a path is
+  refused),
+  `folder_path` (library type folder for `mode: "type"`), `type_id` / `type_name` (for `mode: "version"`; must match
+  the declared name), `override` (replace an in-work version; TIA Portal refuses a new version while the latest one
+  is in work), `plc_name`, `group_path` (group of the test instance), `inactive_cultures` (`fail`, `skip`,
+  `activate`), `release` (default `false`), `release_version`, `author`, `comment`.
+- The type is named after the declaration in the `.s7dcl`; TIA Portal assigns a new type GUID. OBs, DBs and
+  documents with the `S7_Safety` pragma are refused. With `mode: "version"` the PLC object of that name (the test
+  instance that the new version replaces) is checked too: an F-block (`F_` language), a PLC data type whose own
+  SIMATIC SD declaration is fail-safe, or an object whose safety status cannot be established is not replaced.
+- Writes only inside a TIA Portal project transaction of the attached project (`"useTransactions": true`, the
+  default). Without one, or when the open transaction belongs to another project, the call is refused before
+  anything is created, because a late failure (test instance check, release) could otherwise leave a created or
+  replaced version behind.
+- `plc_name` is required when the project has several PLCs: the PLC that gets the test instance is never chosen by
+  device order. An unknown or ambiguous name is refused before anything is created.
+- `release_version` is checked before anything is created (`1.0.0`, `V1.0.0`, `v1.0.0`; spaces are ignored), so an
+  invalid number cannot leave a new type or a replaced in-work version behind, also with transactions off. A release
+  never gives a second version the same number: with `mode: "version"` an explicit `release_version` that the type
+  already has is refused before the version is created, and the number TIA Portal assigned is checked before
+  `Release`.
+- After `CreateFromDocuments` the call fails (and the transaction rolls back) when TIA Portal's messages say that the
+  import did not work (`Syntax Error`, `Import failed …`, `The instance could not be generated.`; V21 can return
+  them with state `Warning` and still create a broken version) or when the PLC has no test instance of the new
+  version. Exporting such a broken version made TIA Portal V21 terminate in a live test, so it is never kept.
+- Directory and `file_name` are turned into one document source (directory, base name, `.s7dcl` and `.s7res` path).
+  Its files are copied into a private temporary snapshot first; the declaration scan and `CreateFromDocuments` both
+  read that snapshot, so a file replaced in the folder after the scan never reaches TIA Portal. A missing `.s7res` is
+  allowed.
+- All of TIA Portal's messages are scanned for the failure markers; `Messages` shows the
+  first 50. The test instance must be linked to exactly the new version (compared by version GUID).
+- **Returns:** `Created`, `Library`, `Mode`, `Released`, `PlcName`, `InstanceName`, `InstanceGroupPath`, `TypeName`,
+  `TypeId`, `Version`, `VersionState`, `State`, `Messages`. Runs in a project transaction.
+
+### `tia_delete_library_type`
+- Deletes a type (`LibraryType.Delete`) or one version (`LibraryTypeVersion.Delete`). A single version that is in
+  work is discarded instead (`LibraryTypeVersion.Discard`): its test instance goes back to the previous version.
+  Discarding the only version removes the type and TIA Portal deletes the test instance in the PLC too; that needs
+  `delete_test_instance: true`.
+- Refused when a version to delete has instances in a PLC (`FindInstances`), dependents, or instances in master
+  copies (`Blockers` in the error). A count that cannot be read (`Dependents`, `MasterCopiesContainingInstances`)
+  is a blocker too, naming the version, the query and the error, also in a dry run. **Parameters:** `type_id` or
+  `type_name`, `version`, `delete_test_instance` (default `false`), `dry_run` (default `false`; must be a JSON
+  boolean: `"true"`, `1`, `null`, arrays and objects are rejected before anything runs). A `version` number that
+  two versions share is refused instead of deleting one of them.
+- `dry_run: true` is decided before the dispatcher opens a transaction and needs none. A real delete writes only
+  inside a TIA Portal project transaction of the attached project; without one it is refused before anything changes.
+- **Returns:** `Deleted`, `DryRun`, `Action` (`delete`, `discard`), `TypeName`, `TypeId`, `Scope` (`type`,
+  `version`), `Versions`, `Blockers`. Runs in a project transaction.
+- TIA Portal does not delete the test instance of an in-work version with `Delete()` and shows a modal dialog
+  ("Löschen oder Ersetzen nicht möglich", 0026:000074) that blocks the call until someone closes it, so
+  `tia_delete_block` and `tia_delete_plc_type` refuse such instances. Release or discard the version first.
+- **V21 / V21.1:** the library `ExportAsDocuments` and `CreateFromDocuments` calls belong to the V21 Openness API,
+  which V21.1 also uses. Tested live on V21.0 only.
 
 ## Category 16: PLC Tags, Watch & Force Tables (8 Tools)
 
@@ -2733,7 +2825,8 @@ PLC tools `tia_import_block`, `tia_delete_block`, `tia_import_plc_type`, `tia_de
 `tia_rename_block`, `tia_set_block_attribute`, `tia_create_technology_object`, `tia_set_technology_object_parameters`,
 `tia_create_plc_tag_table`, `tia_create_tagtable_group`, `tia_create_block_group`, `tia_create_user_constant`,
 `tia_update_user_constant`, the tag tools `tia_create_plc_tag`, `tia_update_plc_tag`, `tia_delete_plc_tag`,
-`tia_delete_watch_table`, the software unit tools, and the WinCC Unified tools that create, add, delete, rename or update and do not open a
+`tia_delete_watch_table`, the software unit tools, `tia_import_sd_block`, `tia_create_library_type_from_sd`,
+`tia_delete_library_type`, and the WinCC Unified tools that create, add, delete, rename or update and do not open a
 transaction themselves (the list is `TransactionalTools` in `src/Tools/ToolRegistry.Transactions.cs`).
 
 Not wrapped: tools that compile, save, open/close or create projects, go online, download, upload or import/export
