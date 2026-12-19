@@ -131,15 +131,15 @@ namespace TiaMcpTray
 
             try
             {
-                // Same parser and options as the server (ServerConfig.Load), so both agree on what the file
-                // means, including comments and invalid files (which give all defaults on both sides).
-                var cfg = System.Text.Json.JsonSerializer.Deserialize<ConfigMirror>(File.ReadAllText(configPath),
+                // Same model (src/Config/ServerConfig.cs, linked), parser and options as ServerConfig.Load, so both
+                // agree on what the file means, including comments and invalid files (all defaults on both sides).
+                var cfg = System.Text.Json.JsonSerializer.Deserialize<TiaOpennessMcp.Config.ServerConfig>(File.ReadAllText(configPath),
                     new System.Text.Json.JsonSerializerOptions
                     {
                         PropertyNameCaseInsensitive = true,
                         ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip
                     });
-                var server = cfg?.Server ?? new ServerMirror();
+                var server = cfg?.Server ?? new TiaOpennessMcp.Config.ServerSettings();
                 Port = server.Port;
                 RequireBearerToken = server.RequireBearerToken;
                 BaseUrl = NormalizeHost(string.IsNullOrWhiteSpace(server.Host) ? "http://localhost:5001/" : server.Host);
@@ -164,22 +164,6 @@ namespace TiaMcpTray
             if (!url.EndsWith("/")) url += "/";
             url = url.Replace("://+:", "://localhost:").Replace("://*:", "://localhost:");
             return url;
-        }
-
-        /// <summary>The server section of the server's config.json, with the server's defaults.</summary>
-        private sealed class ConfigMirror
-        {
-            public ServerMirror Server { get; set; } = new ServerMirror();
-        }
-
-        private sealed class ServerMirror
-        {
-            public string Host { get; set; } = "http://localhost:5001/";
-            public int Port { get; set; } = 5001;
-            public string Mode { get; set; } = "HttpAndStdio";
-            public bool EnableCors { get; set; } = true;
-            public bool RequireBearerToken { get; set; } = true;
-            public bool LogHttpRequestDetails { get; set; }
         }
     }
 }

@@ -11,7 +11,7 @@
     <AssemblyName>TiaMcpTray</AssemblyName>
     <RootNamespace>TiaMcpTray</RootNamespace>
     <LangVersion>9.0</LangVersion>
-    <Nullable>disable</Nullable>
+    <Nullable>annotations</Nullable>
     <Prefer32Bit>false</Prefer32Bit>
     <AssemblyVersion>3.1.0.0</AssemblyVersion>
     <FileVersion>3.1.0.0</FileVersion>
@@ -22,6 +22,11 @@
   <ItemGroup>
     <!-- Same JSON parser and version as the server, to read its config.json exactly as it does. -->
     <PackageReference Include="System.Text.Json" Version="9.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The server's configuration model, so the tray reads config.json exactly like the server. -->
+    <Compile Include="..\..\src\Config\ServerConfig.cs" Link="Shared\ServerConfig.cs" />
   </ItemGroup>
 
   <ItemGroup>

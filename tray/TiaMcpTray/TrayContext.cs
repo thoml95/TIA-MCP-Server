@@ -545,6 +545,7 @@ namespace TiaMcpTray
             }
             if (_server.IsRunning || _exiting) return result;
             if (isRestart && !RestartStillWanted(restartSeq)) return result;
+            if (!userAction && _userStopped) return result; // Stop was pressed while the port was checked
 
             try
             {
