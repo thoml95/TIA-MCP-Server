@@ -56,6 +56,7 @@ internal static class PlcBlockToolTests
     private static void Run()
     {
         TestRegistrations();
+        TestPlcGoOffline();
         TestNameSelection();
         TestRenameCollision();
         TestLookupNames();
@@ -146,6 +147,45 @@ internal static class PlcBlockToolTests
         Check(((HashSet<string>)transactional.GetValue(null)).Contains("tia_delete_library_type"), "tia_delete_library_type runs in a project transaction");
         FieldInfo serialized = typeof(ToolRegistry).GetField("SerializedTools", BindingFlags.NonPublic | BindingFlags.Static);
         Check(((HashSet<string>)serialized.GetValue(null)).Contains("tia_export_library_type_sd"), "tia_export_library_type_sd is serialized");
+    }
+
+    private static void TestPlcGoOffline()
+    {
+        Check(PlcOnlineLogic.GoOfflineAction("Offline", false) == PlcOnlineLogic.ActionNone, "plc_go_offline: offline needs nothing");
+        Check(PlcOnlineLogic.GoOfflineAction("Offline", true) == PlcOnlineLogic.ActionNone, "plc_go_offline: offline with confirm needs nothing");
+        Check(PlcOnlineLogic.GoOfflineAction("Online", false) == PlcOnlineLogic.ActionNotConfirmed, "plc_go_offline: online without confirm only reports");
+        Check(PlcOnlineLogic.GoOfflineAction("Online", true) == PlcOnlineLogic.ActionGoOffline, "plc_go_offline: online with confirm goes offline");
+        foreach (string state in new[] { "NotReachable", "Incompatible", "Protected" })
+        {
+            Check(PlcOnlineLogic.GoOfflineAction(state, false) == PlcOnlineLogic.ActionNotConfirmed, "plc_go_offline: " + state + " without confirm only reports");
+            Check(PlcOnlineLogic.GoOfflineAction(state, true) == PlcOnlineLogic.ActionGoOffline, "plc_go_offline: " + state + " with confirm goes offline");
+        }
+        foreach (string state in new[] { "Connecting", "Disconnecting" })
+        {
+            Check(PlcOnlineLogic.GoOfflineAction(state, true) == PlcOnlineLogic.ActionWait, "plc_go_offline: " + state + " waits instead of disconnecting");
+            Check(PlcOnlineLogic.IsTransitional(state), "plc_go_offline: " + state + " is transitional");
+        }
+        Check(PlcOnlineLogic.HoldNote.Contains("HOLD") && PlcOnlineLogic.HoldNote.Contains("STOP"), "plc_go_offline: note names HOLD and STOP");
+
+        var registry = new ToolRegistry();
+        var tools = registry.GetTools().Where(candidate => candidate.Name == "plc_go_offline").ToList();
+        Check(tools.Count == 1, "plc_go_offline is registered once");
+        ToolDefinition tool = tools[0];
+        Check(tool.InputSchema.Required == null || tool.InputSchema.Required.Count == 0, "plc_go_offline has no required parameter");
+        Check(tool.InputSchema.Properties.Count == 2 && tool.InputSchema.Properties["plc_name"].Type == "string"
+            && tool.InputSchema.Properties["confirm"].Type == "boolean" && Equals(tool.InputSchema.Properties["confirm"].Default, false),
+            "plc_go_offline has plc_name and confirm (default false)");
+        Check(tool.Description.Contains("HOLD") && tool.Description.Contains("STOP"), "plc_go_offline description warns about HOLD -> STOP");
+
+        Func<string, HashSet<string>> set = name => (HashSet<string>)typeof(ToolRegistry).GetField(name, BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+        Check(set("SerializedTools").Contains("plc_go_offline"), "plc_go_offline is serialized");
+        Check(!set("TransactionalTools").Contains("plc_go_offline") && !set("SelfTransactionalTools").Contains("plc_go_offline")
+            && !set("OwnTransactionProjectTools").Contains("plc_go_offline"), "plc_go_offline never runs in a project transaction");
+
+        CallToolResult badConfirm = Execute(registry, "plc_go_offline", Json(new { plc_name = "PLC_1", confirm = "yes" }));
+        Check(badConfirm.IsError && FirstText(badConfirm).Contains("confirm must be a JSON boolean"), "plc_go_offline rejects a non-boolean confirm before TIA access");
+        CallToolResult detached = Execute(registry, "plc_go_offline", Json(new { plc_name = "PLC_1", confirm = true }));
+        Check(detached.IsError && FirstText(detached).Contains("Not attached to TIA Portal"), "plc_go_offline needs an attached TIA Portal");
     }
 
     private static void TestRegistrations()

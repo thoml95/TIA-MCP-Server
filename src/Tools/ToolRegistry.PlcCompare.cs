@@ -58,15 +58,18 @@ namespace TiaOpennessMcp.Tools
 
             Register("plc_go_offline",
                 "End TIA Portal's own online connection to a PLC (OnlineProvider.GoOffline), like 'Go offline' in TIA Portal. " +
-                "Nothing is written to the CPU and the project is not changed; the CPU keeps its operating state. " +
                 "Use it before SIMATIC SD reads, exports and imports, which TIA Portal refuses while the PLC is online. " +
-                "Does nothing when the PLC is already offline. This is not plc_online_disconnect, which only closes this server's own S7CommPlus connection. " +
-                "Returns PlcName, StateBefore, StateAfter, WentOffline and Message.",
+                "Nothing is written to the CPU and the project is not changed, but a CPU in HOLD (testing with breakpoints) always goes to STOP when TIA Portal goes offline, " +
+                "and Openness cannot read the CPU operating state. So without confirm: true the call only reports the state (Status not_confirmed). " +
+                "Does nothing when the PLC is already offline; waits up to 10 s for a running connect or disconnect. " +
+                "This is not plc_online_disconnect, which only closes this server's own S7CommPlus connection. " +
+                "Returns PlcName, Status (already_offline, not_confirmed, went_offline), StateBefore, StateSettled, StateAfter, WentOffline, Message and Note.",
                 schema =>
                 {
                     schema.Properties["plc_name"] = new ToolProperty { Type = "string", Description = "Exact PLC software name; required when the project has several PLCs." };
+                    schema.Properties["confirm"] = new ToolProperty { Type = "boolean", Description = "Really go offline. Check first that no breakpoint test is running: a CPU in HOLD goes to STOP. Default false (only report the state).", Default = false };
                 },
-                args => CallToolResult.Json(TiaManager.Instance.GoOffline(GetStringProp(args, "plc_name"))));
+                args => CallToolResult.Json(TiaManager.Instance.GoOffline(GetStringProp(args, "plc_name"), GetStrictBoolProp(args, "confirm", false))));
 
             Register("plc_compare",
                 "Read-only. Compare a PLC in the project offline: its software with another PLC's software or with the project library (PlcSoftware.CompareTo), " +

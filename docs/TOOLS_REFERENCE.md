@@ -2496,8 +2496,14 @@ attached with the project open. These tools change a running controller only whe
 
 ### `plc_go_offline`
 - **Description:** Ends TIA Portal's own online connection to a PLC (`OnlineProvider.GoOffline`), like "Go offline" in
-  TIA Portal. Nothing is written to the CPU, the project is not changed and the CPU keeps its operating state. When the
-  PLC is already offline the call does nothing.
+  TIA Portal. Nothing is written to the CPU and the project is not changed. When the PLC is already offline the call
+  does nothing.
+- **HOLD → STOP:** a CPU in HOLD (testing with breakpoints in TIA Portal) always goes to STOP when TIA Portal goes
+  offline, and its non-retentive data is lost (STEP 7 V21 readme, "Testing with breakpoints"). Openness cannot read the
+  CPU operating state, so without `confirm: true` the call only reports the state (`Status: not_confirmed`, with a
+  `Note`). Check that no breakpoint test is running before confirming.
+- The state is read once. While TIA Portal is `Connecting` or `Disconnecting` the call waits up to 10 s for it to
+  settle and never disconnects mid-transition; if it does not settle, nothing is done and the call fails.
 - Use it before SIMATIC SD calls (`tia_get_block_code` with `format: "sd"`, `tia_export_project_files` with
   `block_format` `sd`/`both`, `tia_import_sd_block`, the library SD tools): TIA Portal refuses them while the PLC is
   online ("This function is not supported in online mode").
@@ -2507,11 +2513,13 @@ attached with the project open. These tools change a running controller only whe
   | Parameter | Type | Required | Default | Description |
   | :--- | :---: | :---: | :---: | :--- |
   | `plc_name` | string | No | null | Exact PLC software name; required when the project has several PLCs. |
-- **Returns:** `PlcName`, `StateBefore`, `StateAfter`, `WentOffline` (false when it was already offline) and `Message`.
-  The call fails when the PLC is not `Offline` afterwards.
+  | `confirm` | boolean | No | `false` | Really go offline (JSON boolean only). Without it the call only reports the state. |
+- **Returns:** `PlcName`, `Status` (`already_offline`, `not_confirmed`, `went_offline`), `StateBefore`, `StateSettled`
+  (state after waiting for a transition, else null), `StateAfter`, `WentOffline`, `Message` and `Note`. After a
+  disconnect the call fails when the PLC is not `Offline`.
 - **Sample Invocation:**
   ```json
-  { "plc_name": "PLC_1" }
+  { "plc_name": "PLC_1", "confirm": true }
   ```
 
 ### `plc_compare`
