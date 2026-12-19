@@ -18,7 +18,7 @@
       },
       "output_directory": {
         "type": "string",
-        "description": "Optional fully qualified server-local folder for the files; created if missing. TIA Portal exports into a temporary folder first; the document set is then published as one unit: if any file cannot be replaced, all previous documents stay. A previous .s7dcl, .s7res, .libinfo or .libint of the type that the new export does not contain is removed; other files are not touched."
+        "description": "Optional fully qualified server-local folder for the files; created if missing. TIA Portal exports into a temporary folder first; the document set is then published as one unit: if any file cannot be replaced, all previous documents stay. Files are written byte-identical. For SIMATIC SD, a previous .s7dcl, .s7res, .libinfo or .libint of the type that the new export does not contain is removed; other files are not touched. A failed export, or an SD export without .s7dcl, changes nothing."
       },
       "include_version_info": {
         "type": "boolean",
