@@ -294,7 +294,8 @@ namespace TiaOpennessMcp.Tia
 
             void Record(string rel, bool changed) => book.Record(rel, changed);
 
-            void Try(string what, Action action) => book.Try(what, action, ex => ex is EngineeringException);
+            // keep: the files the step would write; they keep their previous version when the step fails at any point.
+            void Try(string what, Action action, params string[] keep) => book.Try(what, action, ex => ex is EngineeringException, keep);
 
             void RecordSd(PlcBlock? block, PlcType? type, string baseRel)
             {
@@ -327,6 +328,8 @@ namespace TiaOpennessMcp.Tia
                         bool skipSd = writeSd && sdUnsupported == null && ((bool?)GetSafeAttributeObj(block, "IsKnowHowProtected") ?? false);
                         if (skipSd && !writeXml)
                             report.Errors.Add($"block {block.Name}: know-how protected blocks cannot be exported as SIMATIC SD.");
+                        if (skipSd)
+                            book.Keep(baseRel + SdDeclarationExtension, baseRel + SdResourceExtension);
                         if (writeXml || sdUnsupported != null)
                         {
                             Try($"block {block.Name}", () =>
@@ -336,17 +339,17 @@ namespace TiaOpennessMcp.Tia
                                 // The fallback is reported only once the SimaticML file was actually written.
                                 if (sdUnsupported != null)
                                     report.Warnings.Add($"block {block.Name}: {sdUnsupported}; written as SimaticML .xml instead.");
-                            });
+                            }, baseRel + ".xml");
                         }
                         if (writeSd && sdUnsupported == null && !skipSd)
-                            Try($"SIMATIC SD block {block.Name}", () => RecordSd(block, null, baseRel));
+                            Try($"SIMATIC SD block {block.Name}", () => RecordSd(block, null, baseRel), baseRel + SdDeclarationExtension, baseRel + SdResourceExtension);
                         if (includeScl && block.ProgrammingLanguage == ProgrammingLanguage.SCL && block is IGenerateSource gs)
                         {
                             Try($"SCL source {block.Name}", () =>
                             {
                                 bool changed = ExportViaTemp(f => plc.ExternalSourceGroup.GenerateSource(new[] { gs }, f, GenerateOptions.None), Path.Combine(root, baseRel + ".scl"));
                                 Record(baseRel + ".scl", changed);
-                            });
+                            }, baseRel + ".scl");
                         }
                     }
                     foreach (PlcBlockUserGroup sub in group.Groups) Blocks(sub, JoinRel(rel, SafeFileName(sub.Name)));
@@ -361,9 +364,9 @@ namespace TiaOpennessMcp.Tia
                         string fileRel = typeBaseRel + ".xml";
                         report.Types++;
                         if (writeXml)
-                            Try($"type {type.Name}", () => Record(fileRel, ExportViaTemp(f => type.Export(f, ExportOptions.WithDefaults), Path.Combine(root, fileRel), NormalizeSimaticMl)));
+                            Try($"type {type.Name}", () => Record(fileRel, ExportViaTemp(f => type.Export(f, ExportOptions.WithDefaults), Path.Combine(root, fileRel), NormalizeSimaticMl)), fileRel);
                         if (writeSd)
-                            Try($"SIMATIC SD type {type.Name}", () => RecordSd(null, type, typeBaseRel));
+                            Try($"SIMATIC SD type {type.Name}", () => RecordSd(null, type, typeBaseRel), typeBaseRel + SdDeclarationExtension, typeBaseRel + SdResourceExtension);
                     }
                     foreach (PlcTypeUserGroup sub in group.Groups) Types(sub, JoinRel(rel, SafeFileName(sub.Name)));
                 }
@@ -375,7 +378,7 @@ namespace TiaOpennessMcp.Tia
                     {
                         string fileRel = JoinRel(plcDir, "tags", rel, SafeFileName(table.Name)) + ".xml";
                         report.TagTables++;
-                        Try($"tag table {table.Name}", () => Record(fileRel, ExportViaTemp(f => table.Export(f, ExportOptions.WithDefaults), Path.Combine(root, fileRel), NormalizeSimaticMl)));
+                        Try($"tag table {table.Name}", () => Record(fileRel, ExportViaTemp(f => table.Export(f, ExportOptions.WithDefaults), Path.Combine(root, fileRel), NormalizeSimaticMl)), fileRel);
                     }
                     foreach (PlcTagTableUserGroup sub in group.Groups) Tags(sub, JoinRel(rel, SafeFileName(sub.Name)));
                 }
@@ -390,19 +393,19 @@ namespace TiaOpennessMcp.Tia
                         {
                             string fileRel = JoinRel(plcDir, "watch", rel, SafeFileName(t.Name)) + ".xml";
                             report.WatchTables++;
-                            Try($"watch table {t.Name}", () => Record(fileRel, ExportViaTemp(f => t.Export(f, ExportOptions.None), Path.Combine(root, fileRel), NormalizeSimaticMl)));
+                            Try($"watch table {t.Name}", () => Record(fileRel, ExportViaTemp(f => t.Export(f, ExportOptions.None), Path.Combine(root, fileRel), NormalizeSimaticMl)), fileRel);
                         }
                         foreach (PlcForceTable t in force)
                         {
                             string fileRel = JoinRel(plcDir, "force", rel, SafeFileName(t.Name)) + ".xml";
                             report.WatchTables++;
-                            Try($"force table {t.Name}", () => Record(fileRel, ExportViaTemp(f => t.Export(f, ExportOptions.None), Path.Combine(root, fileRel), NormalizeSimaticMl)));
+                            Try($"force table {t.Name}", () => Record(fileRel, ExportViaTemp(f => t.Export(f, ExportOptions.None), Path.Combine(root, fileRel), NormalizeSimaticMl)), fileRel);
                         }
                         foreach (var g in groups)
                             Watch(g.WatchTables, g.ForceTables, g.Groups.Cast<PlcWatchAndForceTableUserGroup>(), JoinRel(rel, SafeFileName(g.Name)));
                     }
                     Watch(wf.WatchTables, wf.ForceTables, wf.Groups.Cast<PlcWatchAndForceTableUserGroup>(), "");
-                });
+                }, JoinRel(plcDir, "watch") + "/", JoinRel(plcDir, "force") + "/");
             }
 
             if (includeHardware)
@@ -415,7 +418,7 @@ namespace TiaOpennessMcp.Tia
                     Record("hardware/project.aml", changed);
                     if (cax != null && cax.State == TransferResultState.Error)
                         report.Errors.Add("hardware AML: CAx export reported errors: " + string.Join(" | ", FlattenCaxMessages(cax.Messages).Take(10)));
-                });
+                }, "hardware/project.aml");
             }
 
             return book.Finish(_project!.Name);

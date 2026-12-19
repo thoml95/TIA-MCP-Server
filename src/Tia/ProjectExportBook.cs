@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security;
 using System.Text;
 using System.Text.Json;
 
@@ -13,19 +14,29 @@ namespace TiaOpennessMcp.Tia
     /// managed), removes stale files and writes the manifest tia-export.json. ExportProjectFiles and the offline tests
     /// use the same instance methods.
     /// </summary>
+    /// <remarks>
+    /// Paths are compared as Windows resolves them: separators are normalized and case is ignored, so a case-only
+    /// rename (Pump to PUMP) never removes the file that was just written.
+    /// </remarks>
     public sealed class ProjectExportBook
     {
         public const string ManifestFileName = "tia-export.json";
 
+        private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
+
         private readonly string _root;
         private readonly bool _removeStale;
-        private readonly HashSet<string> _oldFiles = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _oldFiles = new HashSet<string>(PathComparer);
         private readonly List<string> _oldFileOrder = new List<string>();
         private readonly SortedSet<string> _files = new SortedSet<string>(StringComparer.Ordinal);
         // Files of objects whose export failed: their previous files and manifest entries stay as they are.
-        private readonly HashSet<string> _keep = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _keep = new HashSet<string>(PathComparer);
+        // Folder prefixes (ending in '/') whose previous files stay because the whole group could not be exported.
+        private readonly List<string> _keepPrefixes = new List<string>();
         // Stale files already removed as part of an object's SD unit.
-        private readonly HashSet<string> _removedByObject = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _removedByObject = new HashSet<string>(PathComparer);
+        // The previous manifest exists but could not be read: nothing is removed and the manifest is not rewritten.
+        private readonly bool _manifestUnreadable;
 
         public ProjectExportBook(string root, bool removeStale)
         {
@@ -35,17 +46,42 @@ namespace TiaOpennessMcp.Tia
             // The previous manifest is read before anything is written: it says which files this tool manages.
             string manifestPath = Path.Combine(_root, ManifestFileName);
             if (!File.Exists(manifestPath)) return;
+            string text;
             try
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
-                if (doc.RootElement.TryGetProperty("files", out var arr) && arr.ValueKind == JsonValueKind.Array)
-                    foreach (var element in arr.EnumerateArray())
-                    {
-                        string rel = element.ValueKind == JsonValueKind.String ? element.GetString() ?? "" : "";
-                        if (rel.Length > 0 && _oldFiles.Add(rel)) _oldFileOrder.Add(rel);
-                    }
+                text = File.ReadAllText(manifestPath);
             }
-            catch (JsonException) { }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is SecurityException)
+            {
+                _manifestUnreadable = true;
+                Report.Errors.Add($"manifest {ManifestFileName}: {ex.Message} No stale files are removed and the manifest is not rewritten.");
+                return;
+            }
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object
+                    || !doc.RootElement.TryGetProperty("files", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                {
+                    Report.Warnings.Add($"manifest {ManifestFileName} has no 'files' array; it is replaced and no stale files are removed.");
+                    return;
+                }
+                foreach (var element in arr.EnumerateArray())
+                {
+                    string rel = element.ValueKind == JsonValueKind.String ? Normalize(element.GetString() ?? "") : "";
+                    if (rel.Length == 0) continue;
+                    if (!IsInsideRoot(rel))
+                    {
+                        Report.Warnings.Add($"manifest {ManifestFileName}: entry '{element}' is not a path inside the export folder and is ignored.");
+                        continue;
+                    }
+                    if (_oldFiles.Add(rel)) _oldFileOrder.Add(rel);
+                }
+            }
+            catch (JsonException)
+            {
+                Report.Warnings.Add($"manifest {ManifestFileName} is not valid JSON; it is replaced and no stale files are removed.");
+            }
         }
 
         public ProjectExportResult Report { get; }
@@ -53,17 +89,36 @@ namespace TiaOpennessMcp.Tia
 
         public void Record(string rel, bool changed)
         {
-            _files.Add(rel);
+            _files.Add(Normalize(rel));
             if (changed) Report.Changed++; else Report.Unchanged++;
         }
 
-        /// <summary>Runs one export step; IO, access and invalid-operation errors (plus alsoHandled) become report errors.</summary>
-        public void Try(string what, Action action, Func<Exception, bool>? alsoHandled = null)
+        /// <summary>
+        /// Keeps the previous files and manifest entries of an object that is not exported in this run. An entry ending
+        /// in '/' keeps everything below that folder.
+        /// </summary>
+        public void Keep(params string[] rels)
+        {
+            foreach (string rel in rels ?? new string[0])
+            {
+                string key = Normalize(rel);
+                if (key.Length == 0) continue;
+                if (key.EndsWith("/", StringComparison.Ordinal)) _keepPrefixes.Add(key); else _keep.Add(key);
+            }
+        }
+
+        /// <summary>
+        /// Runs one export step; IO, access and invalid-operation errors (plus alsoHandled) become report errors. The
+        /// paths in keepOnFailure (the files the step would write) keep their previous version and manifest entry when
+        /// the step fails at any point, also before anything was written.
+        /// </summary>
+        public void Try(string what, Action action, Func<Exception, bool>? alsoHandled = null, params string[] keepOnFailure)
         {
             try { action(); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException || (alsoHandled != null && alsoHandled(ex)))
             {
                 Report.Errors.Add($"{what}: {ex.Message}");
+                Keep(keepOnFailure);
             }
         }
 
@@ -77,8 +132,8 @@ namespace TiaOpennessMcp.Tia
         public void RecordSd(string baseRel, string name, string declaration, string? resources, IEnumerable<string>? messages,
             Action<string, string>? replace = null, Action<string>? delete = null)
         {
-            string declarationRel = baseRel + TiaManager.SdDeclarationExtension;
-            string resourceRel = baseRel + TiaManager.SdResourceExtension;
+            string declarationRel = Normalize(baseRel + TiaManager.SdDeclarationExtension);
+            string resourceRel = Normalize(baseRel + TiaManager.SdResourceExtension);
             var documents = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>(Full(declarationRel), declaration) };
             if (resources != null) documents.Add(new KeyValuePair<string, string>(Full(resourceRel), resources));
             var deletions = new List<string>();
@@ -109,40 +164,49 @@ namespace TiaOpennessMcp.Tia
         /// <summary>Removes stale files (remove_stale), writes the manifest and completes the report.</summary>
         public ProjectExportResult Finish(string projectName)
         {
-            foreach (string rel in _oldFileOrder.Where(f => !_files.Contains(f)))
+            if (!_manifestUnreadable)
             {
-                // A failed object keeps its previous manifest entries, also without remove_stale.
-                if (_keep.Contains(rel)) { _files.Add(rel); continue; }
-                if (!_removeStale || _removedByObject.Contains(rel)) continue;
-                string full = Path.GetFullPath(Path.Combine(_root, rel));
-                if (!full.StartsWith(_root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
-                // Failed exports keep their previous file instead of silently dropping it.
-                if (Report.Errors.Any(e => e.IndexOf(Path.GetFileNameWithoutExtension(rel), StringComparison.Ordinal) >= 0)) { _files.Add(rel); continue; }
-                if (!File.Exists(full)) continue;
+                var current = new HashSet<string>(_files, PathComparer);
+                foreach (string rel in _oldFileOrder.Where(f => !current.Contains(f)))
+                {
+                    // A failed object keeps its previous manifest entries, also without remove_stale.
+                    if (IsKept(rel)) { _files.Add(rel); continue; }
+                    if (!_removeStale || _removedByObject.Contains(rel)) continue;
+                    try
+                    {
+                        string full = Full(rel);
+                        if (!File.Exists(full)) continue;
+                        File.Delete(full);
+                        Report.Removed.Add(rel);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException || ex is SecurityException)
+                    {
+                        Report.Errors.Add($"stale file {rel}: {ex.Message}");
+                        _files.Add(rel);
+                    }
+                }
+
+                // Manifest without timestamps: a re-export of an unchanged project leaves the folder byte-identical.
+                // It is published through a temporary file so a failed write never leaves a half-written manifest.
+                string manifestPath = Path.Combine(_root, ManifestFileName);
+                var manifest = new
+                {
+                    project = projectName,
+                    generator = "TIA-MCP-Server tia_export_project_files",
+                    errors = Report.Errors.OrderBy(e => e, StringComparer.Ordinal).ToList(),
+                    files = _files.ToList()
+                };
+                string manifestJson = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }).Replace("\r\n", "\n") + "\n";
                 try
                 {
-                    File.Delete(full);
-                    Report.Removed.Add(rel);
+                    if (!File.Exists(manifestPath) || File.ReadAllText(manifestPath) != manifestJson)
+                        WriteManifestAtomically(manifestPath, manifestJson);
                 }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is SecurityException)
                 {
-                    Report.Errors.Add($"stale file {rel}: {ex.Message}");
-                    _files.Add(rel);
+                    Report.Errors.Add($"manifest {ManifestFileName}: {ex.Message}");
                 }
             }
-
-            // Manifest without timestamps: a re-export of an unchanged project leaves the folder byte-identical.
-            string manifestPath = Path.Combine(_root, ManifestFileName);
-            var manifest = new
-            {
-                project = projectName,
-                generator = "TIA-MCP-Server tia_export_project_files",
-                errors = Report.Errors.OrderBy(e => e, StringComparer.Ordinal).ToList(),
-                files = _files.ToList()
-            };
-            string manifestJson = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }).Replace("\r\n", "\n") + "\n";
-            if (!File.Exists(manifestPath) || File.ReadAllText(manifestPath) != manifestJson)
-                File.WriteAllText(manifestPath, manifestJson, new UTF8Encoding(false));
 
             Report.Files = _files.Count;
             Report.Success = Report.Errors.Count == 0;
@@ -152,6 +216,44 @@ namespace TiaOpennessMcp.Tia
             return Report;
         }
 
-        private string Full(string rel) => Path.Combine(_root, rel);
+        private static void WriteManifestAtomically(string manifestPath, string json)
+        {
+            string temp = manifestPath + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(temp, json, new UTF8Encoding(false));
+                if (File.Exists(manifestPath)) File.Replace(temp, manifestPath, null);
+                else File.Move(temp, manifestPath);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            }
+        }
+
+        private bool IsKept(string rel) =>
+            _keep.Contains(rel) || _keepPrefixes.Any(p => rel.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+        private bool IsInsideRoot(string rel)
+        {
+            try
+            {
+                if (rel.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return false;
+                string[] parts = rel.Split('/');
+                if (parts.Any(part => part == ".." || part == "." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) return false;
+                if (Path.IsPathRooted(rel)) return false;
+                string full = Path.GetFullPath(Path.Combine(_root, rel));
+                return full.StartsWith(_root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException || ex is SecurityException)
+            {
+                return false;
+            }
+        }
+
+        private static string Normalize(string rel) => (rel ?? "").Replace('\\', '/');
+
+        private string Full(string rel) => Path.Combine(_root, rel.Replace('/', Path.DirectorySeparatorChar));
     }
 }
