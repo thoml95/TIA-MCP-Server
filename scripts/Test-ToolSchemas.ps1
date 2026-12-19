@@ -140,6 +140,7 @@ try {
     }
     $requiredAdditionalContracts = @{
         tia_get_plc_tag_info = @('tag_name', 'table_name')
+        plc_go_offline = @()
         tia_read_user_constant = @('constant_name')
         tia_get_tag_table_attributes = @('table_name')
         tia_create_block_group = @('group_name')

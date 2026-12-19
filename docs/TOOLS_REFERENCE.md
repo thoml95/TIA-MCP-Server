@@ -1,5 +1,5 @@
 # Siemens TIA Portal V21 Openness MCP Server
-## Complete Tools Reference Dictionary (194 Tools)
+## Complete Tools Reference Dictionary (195 Tools)
 
 **Protocol Specification:** Model Context Protocol (MCP) JSON-RPC 2.0  
 **Transport Binding:** HTTP (`POST /mcp`), SSE (`GET /sse`), stdio  
@@ -24,7 +24,7 @@
 | **10** | [Online PLC Values](#category-10-online-plc-values-6-tools) | 6 | `plc_online_connect`, `plc_online_get_status`, `plc_online_disconnect`, `plc_online_list_datablocks`, `plc_online_browse`, `plc_online_read_tags` |
 | **11** | [Hardware Configuration, Networks & Project Backup](#category-11-hardware-configuration-networks--project-backup-19-tools) | 19 | `tia_find_module_types`, `tia_create_device`, `tia_list_plug_locations`, `tia_plug_module`, `tia_delete_hardware`, `tia_rename_hardware`, `tia_get_io_addresses`, `tia_list_network`, `tia_create_subnet`, `tia_connect_to_subnet`, `tia_create_io_system`, `tia_connect_to_io_system`, `tia_set_network_node`, `tia_export_aml`, `tia_import_aml`, `tia_export_project_files`, `tia_archive_project`, `tia_retrieve_project`, `tia_export_cross_references` |
 | **12** | [Technology Objects](#category-12-technology-objects-4-tools) | 4 | `tia_list_technology_objects`, `tia_get_technology_object_parameters`, `tia_create_technology_object`, `tia_set_technology_object_parameters` |
-| **13** | [PLC Download, Upload & Compare](#category-13-plc-download-upload--compare-5-tools) | 5 | `plc_list_download_targets`, `plc_download`, `plc_compare_online`, `plc_compare`, `plc_upload` |
+| **13** | [PLC Download, Upload & Compare](#category-13-plc-download-upload--compare-6-tools) | 6 | `plc_list_download_targets`, `plc_download`, `plc_compare_online`, `plc_go_offline`, `plc_compare`, `plc_upload` |
 | **14** | [PLCSIM Advanced Instances](#category-14-plcsim-advanced-instances-5-tools) | 5 | `plcsim_create_instance`, `plcsim_set_power`, `plcsim_delete_instance`, `plcsim_archive_storage`, `plcsim_retrieve_storage` |
 | **15** | [Library Operations](#category-15-library-operations-8-tools) | 8 | `tia_list_library_content`, `tia_instantiate_library_type`, `tia_instantiate_master_copy`, `tia_library_update_check`, `tia_update_project_from_library`, `tia_export_library_type_sd`, `tia_create_library_type_from_sd`, `tia_delete_library_type` |
 | **16** | [PLC Tags, Watch & Force Tables](#category-16-plc-tags-watch--force-tables-8-tools) | 8 | `tia_create_plc_tag`, `tia_update_plc_tag`, `tia_delete_plc_tag`, `tia_list_watch_tables`, `tia_get_watch_table`, `tia_create_watch_table`, `tia_set_watch_table_rows`, `tia_delete_watch_table` |
@@ -2397,11 +2397,12 @@ been run against a live TIA Portal.
 
 ---
 
-## Category 13: PLC Download, Upload & Compare (5 Tools)
+## Category 13: PLC Download, Upload & Compare (6 Tools)
 
 Downloads ("Load to device") go through the Openness `DownloadProvider` of the CPU device item. TIA Portal must be
 attached with the project open. These tools change a running controller only when `plc_download` is called with
-`confirm: true`.
+`confirm: true`, or when `plc_go_offline` is called with `confirm: true` while the CPU is in HOLD (a breakpoint test),
+which puts it into STOP.
 
 ### `plc_list_download_targets`
 - **Description:** Read-only. Lists the connection paths TIA Portal offers for one PLC, as in the *Extended download*
@@ -2493,6 +2494,34 @@ attached with the project open. These tools change a running controller only whe
   `Detail`), `Truncated`, `Warnings`, `OnlineQuestions`. States: `ObjectsDifferent`, `LeftMissing` (only online), `RightMissing` (only in
   the project), `FolderContentsDifferent`, `FolderContainsDifferencesOwnStateDifferent`,
   `FolderContentEqualOwnStateDifferent`; identical states are left out unless `include_identical` is true.
+
+### `plc_go_offline`
+- **Description:** Ends TIA Portal's own online connection to a PLC (`OnlineProvider.GoOffline`), like "Go offline" in
+  TIA Portal. Nothing is written to the CPU and the project is not changed. When the PLC is already offline the call
+  does nothing.
+- **HOLD → STOP:** a CPU in HOLD (testing with breakpoints in TIA Portal) always goes to STOP when TIA Portal goes
+  offline, and its non-retentive data is lost (STEP 7 V21 readme, "Testing with breakpoints"). Openness cannot read the
+  CPU operating state, so without `confirm: true` the call only reports the state (`Status: not_confirmed`, with a
+  `Note`). Check that no breakpoint test is running before confirming.
+- The state is read once. While TIA Portal is `Connecting` or `Disconnecting` the call waits up to 10 s for it to
+  settle and never disconnects mid-transition; if it does not settle, nothing is done and the call fails.
+- Use it before SIMATIC SD calls (`tia_get_block_code` with `format: "sd"`, `tia_export_project_files` with
+  `block_format` `sd`/`both`, `tia_import_sd_block`, the library SD tools): TIA Portal refuses them while the PLC is
+  online ("This function is not supported in online mode").
+- Not the same as `plc_online_disconnect`, which only closes this server's own S7CommPlus connection.
+- Runs serialized with the project tools, never inside a project transaction.
+- **Parameters:**
+  | Parameter | Type | Required | Default | Description |
+  | :--- | :---: | :---: | :---: | :--- |
+  | `plc_name` | string | No | null | Exact PLC software name; required when the project has several PLCs. |
+  | `confirm` | boolean | No | `false` | Really go offline (JSON boolean only). Without it the call only reports the state. |
+- **Returns:** `PlcName`, `Status` (`already_offline`, `not_confirmed`, `went_offline`), `StateBefore`, `StateSettled`
+  (state after waiting for a transition, else null), `StateAfter`, `WentOffline`, `Message` and `Note`. After a
+  disconnect the call fails when the PLC is not `Offline`.
+- **Sample Invocation:**
+  ```json
+  { "plc_name": "PLC_1", "confirm": true }
+  ```
 
 ### `plc_compare`
 - **Description:** Read-only offline comparison. Software of a PLC against another PLC or the project library
