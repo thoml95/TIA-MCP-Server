@@ -318,7 +318,16 @@ namespace TiaOpennessMcp.Tia
             bool exists = existingBlock != null || existingType != null;
             IEngineeringObject? existingObject = existingBlock != null ? existingBlock : (IEngineeringObject?)existingType;
             bool? knowHowProtected = existingObject != null ? (bool?)GetSafeAttributeObj(existingObject, "IsKnowHowProtected") : null;
-            string? refusal = SimaticSdLogic.CheckImportAllowed(info, allowOb, exists, existingKind, existingLanguage, knowHowProtected);
+            // A PLC data type has no programming language: its own SD declaration says whether it is fail-safe. When that
+            // cannot be read, the type is not replaced.
+            bool? existingSafety = false;
+            string? existingSafetyError = null;
+            if (existingType != null)
+            {
+                PlcType typeToCheck = existingType;
+                existingSafety = SimaticSdLogic.ClassifyExistingSafety(() => ReadSdDocuments(null, typeToCheck).Declaration, out existingSafetyError);
+            }
+            string? refusal = SimaticSdLogic.CheckImportAllowed(info, allowOb, exists, existingKind, existingLanguage, knowHowProtected, existingSafety, existingSafetyError);
             if (refusal != null)
                 throw new InvalidOperationException(refusal + " Nothing was imported.");
 
@@ -416,7 +425,8 @@ namespace TiaOpennessMcp.Tia
                 IEngineeringObject? reported = imported;
                 SimaticSdLogic.ApplySdPostChecks(result, isType, plc.Name, new SdPostCheckAccess
                 {
-                    FindImported = () => reported ?? (isType
+                    Reported = () => reported,
+                    FindImported = () => (isType
                         ? (IEngineeringObject?)CollectPlcTypeLocations(plc.TypeGroup).FirstOrDefault(l => string.Equals(l.Name, info.Name, StringComparison.OrdinalIgnoreCase))?.Type
                         : FindBlockLocations(plc.BlockGroup, info.Name).FirstOrDefault()?.Block),
                     // Strict reads: an exception or a missing value fails the import (GetSafeAttributeObj would hide both).

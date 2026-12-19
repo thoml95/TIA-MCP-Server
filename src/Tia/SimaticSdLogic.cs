@@ -21,6 +21,9 @@ namespace TiaOpennessMcp.Tia
     /// </summary>
     public sealed class SdPostCheckAccess
     {
+        // The object TIA Portal reported as imported (null: none reported).
+        public Func<object?> Reported { get; set; } = () => null;
+        // Name lookup in the PLC; only used for a new object, never when an existing object was replaced.
         public Func<object?> FindImported { get; set; } = () => null;
         public Func<object, bool?> ReadConsistent { get; set; } = o => null;
         public Func<object, int?> ReadNumber { get; set; } = o => null;
@@ -236,9 +239,28 @@ namespace TiaOpennessMcp.Tia
         }
 
         /// <summary>
-        /// Null when the import may run, else the reason it is refused. Fail-safe objects are never written,
-        /// know-how protected objects cannot be replaced, OBs need allow_ob (SIMATIC SD does not keep the OB type),
-        /// and an existing object of another kind is not replaced.
+        /// Classifies an existing object from its own SIMATIC SD declaration: true for fail-safe (S7_Safety), false for
+        /// standard, null when the declaration cannot be read or classified (error says why). PLC data types have no
+        /// programming language that tells a fail-safe type apart, so their declaration is the evidence.
+        /// </summary>
+        public static bool? ClassifyExistingSafety(Func<string> readDeclaration, out string? error)
+        {
+            error = null;
+            try
+            {
+                return ParseDeclaration(readDeclaration()).IsSafety;
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                error = ex.Message;
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Null when the import may run, else the reason it is refused. Fail-safe objects are never written (an existing
+        /// object whose safety status is unknown neither), know-how protected objects cannot be replaced, OBs need
+        /// allow_ob (SIMATIC SD does not keep the OB type), and an existing object of another kind is not replaced.
         /// </summary>
         public static string? CheckImportAllowed(
             SdDeclarationInfo declaration,
@@ -246,14 +268,20 @@ namespace TiaOpennessMcp.Tia
             bool exists,
             string? existingKind,
             string? existingLanguage,
-            bool? existingKnowHowProtected)
+            bool? existingKnowHowProtected,
+            bool? existingSafety = false,
+            string? existingSafetyError = null)
         {
             if (declaration.IsSafety)
                 return $"'{declaration.Name}' is a fail-safe object (S7_Safety pragma); this server only reads safety programs and never writes them.";
             if (exists && (existingLanguage ?? "").StartsWith("F_", StringComparison.OrdinalIgnoreCase))
                 return $"The existing '{declaration.Name}' is a fail-safe object ({existingLanguage}); this server only reads safety programs and never writes them.";
+            if (exists && existingSafety == true)
+                return $"The existing '{declaration.Name}' is a fail-safe object (S7_Safety); this server only reads safety programs and never writes them.";
             if (exists && existingKnowHowProtected == true)
                 return $"The existing '{declaration.Name}' is know-how protected and cannot be replaced.";
+            if (exists && existingSafety == null)
+                return $"It could not be established whether the existing '{declaration.Name}' is a fail-safe object ({existingSafetyError ?? "unknown"}), so it is not replaced.";
             if (exists && !string.IsNullOrEmpty(existingKind) && !string.Equals(existingKind, declaration.Kind, StringComparison.OrdinalIgnoreCase))
                 return $"The existing '{declaration.Name}' is a {existingKind}, the document declares a {declaration.Kind}; delete or rename the existing object first.";
             if (declaration.Kind == "OB" && !allowOb)
@@ -288,7 +316,11 @@ namespace TiaOpennessMcp.Tia
         public static void ApplySdPostChecks(SdImportResult result, bool isType, string plcName, SdPostCheckAccess access)
         {
             string name = result.Name;
-            object imported = access.FindImported()
+            object? reported = access.Reported();
+            // A replaced object must be the one TIA Portal reported: a name lookup would find the previous object too.
+            if (reported == null && result.ReplacesExisting)
+                throw new InvalidOperationException($"Post-import check failed for '{name}': TIA Portal did not report the replaced object as imported, so it cannot be told apart from the previous object. The import is rolled back.");
+            object imported = reported ?? access.FindImported()
                 ?? throw new InvalidOperationException($"Post-import check failed: '{name}' was not found after the SIMATIC SD import. The import is rolled back.");
             bool consistent = RequiredPostCheck(() => access.ReadConsistent(imported), name, "the consistency state (IsConsistent)");
             result.IsConsistent = consistent;

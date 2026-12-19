@@ -71,6 +71,8 @@ internal static class PlcBlockToolTests
         TestSimaticSdPreviewDispatch();
         TestSimaticSdSafetyKeyPosition();
         TestSimaticSdPostChecks();
+        TestReviewRound3Transactions();
+        TestReviewRound3SafetyAndEvidence();
     }
 
     private static void TestSimaticSd()
@@ -958,5 +960,141 @@ internal static class PlcBlockToolTests
         Check(partial.Warnings.Any(w => w.Contains("incomplete") && w.Contains("FB_X")), "T17: an unreadable number makes the collision check visibly incomplete");
         SdImportResult skipped = ImportWithChecks(new StatefulScope(new Dictionary<string, string>(), new List<string>()), "FB_E", false, "collision-throws", out outcome);
         Check(skipped.Imported && skipped.Warnings.Any(w => w.Contains("could not be run")), "T17: a failed collision check is visible, not reported as no collision");
+    }
+    // ---- PR 5 review round 3 -------------------------------------------------------------------------------------
+
+    private static string RunCoreWith(Func<IProjectTransactionScope> begin, Func<string> action, Func<string, bool> shouldCommit, object project, out ProjectTransactionOutcome outcome)
+    {
+        MethodInfo method = typeof(TiaManager).GetMethod("RunTransactionCore", BindingFlags.NonPublic | BindingFlags.Static).MakeGenericMethod(typeof(string));
+        object[] arguments = { begin, action, shouldCommit, project, null };
+        try
+        {
+            string result = (string)method.Invoke(null, arguments);
+            outcome = (ProjectTransactionOutcome)arguments[4];
+            return result;
+        }
+        catch (TargetInvocationException error)
+        {
+            throw error.InnerException;
+        }
+    }
+
+    // R1: a nested commit predicate that throws after the nested action changed the project marks the outer transaction
+    //     failed, even when the outer action catches the exception. R2: a project switch on the transaction's own thread
+    //     is refused and rolls the transaction back.
+    private static void TestReviewRound3Transactions()
+    {
+        ProjectTransactionOutcome outcome;
+        ProjectTransactionOutcome nested;
+        Func<string, bool> throwingPredicate = r => { throw new InvalidOperationException("predicate failed"); };
+
+        var outer = new FakeScope();
+        var state = new List<string>();
+        bool caught = false;
+        RunCoreFor(() => outer, () =>
+        {
+            try { RunCoreWith(() => new FakeScope(), () => { state.Add("changed"); return "ok"; }, throwingPredicate, ProjectA, out nested); }
+            catch (InvalidOperationException error) { caught = error.Message == "predicate failed"; }
+            return "ok";
+        }, ProjectA, out outcome);
+        Check(caught && state.Count == 1, "R1: the nested action ran and its predicate threw");
+        Check(outer.Commits == 0 && outer.Disposals == 1 && outcome == ProjectTransactionOutcome.RolledBackAfterNestedError, "R1: a throwing nested predicate prevents the outer commit (" + outcome + ")");
+
+        var single = new FakeScope();
+        Throws<InvalidOperationException>(() => RunCoreWith(() => single, () => "ok", throwingPredicate, ProjectA, out outcome), "R1: a throwing predicate of the owner is rethrown", "predicate failed");
+        Check(single.Commits == 0 && single.Disposals == 1, "R1: the owner rolls back once");
+
+        // R2a: the guard itself.
+        MethodInfo guard = typeof(TiaManager).GetMethod("EnsureNoProjectSwitchInTransaction", BindingFlags.NonPublic | BindingFlags.Static);
+        guard.Invoke(null, null);
+        Check(true, "R2: outside a transaction a project switch is allowed");
+        outer = new FakeScope();
+        string guardMessage = null;
+        RunCoreFor(() => outer, () =>
+        {
+            try { guard.Invoke(null, null); }
+            catch (TargetInvocationException error) { guardMessage = error.InnerException.Message; }
+            return "ok";
+        }, ProjectA, out outcome);
+        Check(guardMessage != null && guardMessage.Contains("not allowed inside a running project transaction"), "R2: a same-thread switch inside a transaction is refused");
+        Check(outer.Commits == 0 && outcome == ProjectTransactionOutcome.RolledBackAfterNestedError, "R2: the refused switch rolls the transaction back");
+
+        // R2b: the real dispatch path, tia_connect on the transaction's own thread.
+        var registry = new ToolRegistry();
+        outer = new FakeScope();
+        string connectText = null;
+        bool connectError = false;
+        RunCoreFor(() => outer, () =>
+        {
+            using (JsonDocument args = JsonDocument.Parse("{\"process_id\":2147483000}"))
+            {
+                CallToolResult result = registry.Execute("tia_connect", args.RootElement.Clone());
+                connectError = result.IsError;
+                connectText = string.Join("\n", result.Content.Select(content => content.Text));
+            }
+            return "ok";
+        }, ProjectA, out outcome);
+        Check(connectError && connectText.Contains("not allowed inside a running project transaction"), "R2: tia_connect inside a transaction is refused (" + connectText + ")");
+        Check(outer.Commits == 0 && outer.Disposals == 1 && outcome == ProjectTransactionOutcome.RolledBackAfterNestedError, "R2: tia_connect inside a transaction rolls it back");
+        Check(!TiaManager.Instance.IsInProjectTransaction, "R2: no transaction is left open");
+    }
+
+    // R3: an existing PLC data type is classified from its own declaration; fail-safe or unknown is never replaced.
+    // R4: a replaced object needs TIA Portal's report; a name lookup would find the previous object.
+    private static void TestReviewRound3SafetyAndEvidence()
+    {
+        SdDeclarationInfo standardUdt = SimaticSdLogic.ParseDeclaration("TYPE \"UDT_A\" :\nSTRUCT\n  a : Int;\nEND_STRUCT;\nEND_TYPE\n");
+        const string safetyUdt = "TYPE \"UDT_A\"\n{ S7_Safety := \"TRUE\" }\n:\nSTRUCT\n  a : Bool;\nEND_STRUCT;\nEND_TYPE\n";
+        const string plainUdt = "TYPE \"UDT_A\" :\nSTRUCT\n  a : Int;\nEND_STRUCT;\nEND_TYPE\n";
+        string error;
+        Check(SimaticSdLogic.ClassifyExistingSafety(() => safetyUdt, out error) == true && error == null, "R3: an existing fail-safe UDT is classified as fail-safe");
+        Check(SimaticSdLogic.ClassifyExistingSafety(() => plainUdt, out error) == false && error == null, "R3: an existing standard UDT is classified as standard");
+        bool? unknown = SimaticSdLogic.ClassifyExistingSafety(() => { throw new InvalidOperationException("This function is not supported in online mode"); }, out error);
+        Check(unknown == null && error.Contains("online mode"), "R3: an unreadable existing UDT is unknown, with the cause");
+        Check(SimaticSdLogic.ClassifyExistingSafety(() => "TYPE \"UDT_A\" { S7_Safety := \"MAYBE\" } : STRUCT END_STRUCT; END_TYPE", out error) == null, "R3: an unclassifiable existing declaration is unknown");
+
+        string refusal = SimaticSdLogic.CheckImportAllowed(standardUdt, false, true, "UDT", null, false, true, null);
+        Check(refusal != null && refusal.Contains("fail-safe"), "R3: a standard document never replaces a fail-safe UDT");
+        refusal = SimaticSdLogic.CheckImportAllowed(standardUdt, false, true, "UDT", null, false, null, "online mode");
+        Check(refusal != null && refusal.Contains("could not be established") && refusal.Contains("online mode"), "R3: an existing UDT of unknown safety status is not replaced");
+        Check(SimaticSdLogic.CheckImportAllowed(standardUdt, false, true, "UDT", null, false, false, null) == null, "R3: a standard UDT may be replaced");
+        Check(SimaticSdLogic.CheckImportAllowed(standardUdt, false, false, null, null, null, null, null) == null, "R3: a new UDT needs no classification");
+
+        // R4: override, PartialSuccess without a reported object, the previous object still found by name.
+        ProjectTransactionOutcome outcome;
+        var state = new Dictionary<string, string>();
+        state["FB_Pump"] = "old";
+        var log = new List<string>();
+        var scope = new StatefulScope(state, log);
+        SdImportResult replaced = new SdImportResult { Name = "FB_Pump", Kind = "FB", ReplacesExisting = true };
+        bool nameLookup = false;
+        Throws<InvalidOperationException>(() => RunCoreFor(() => scope, () =>
+        {
+            log.Add("import");
+            SdPostCheckAccess access = Access(scope, "FB_Pump", "");
+            access.Reported = () => null;
+            access.FindImported = () => { nameLookup = true; return "FB_Pump"; };
+            SimaticSdLogic.ApplySdPostChecks(replaced, false, "PLC_1", access);
+            return "ok";
+        }, ProjectA, out outcome), "R4: an override without a reported object fails the post-check", "did not report the replaced object");
+        Check(!nameLookup && scope.Commits == 0 && scope.Rollbacks == 1 && state["FB_Pump"] == "old", "R4: no name lookup, one rollback, the previous object stays");
+
+        state = new Dictionary<string, string>();
+        state["FB_Pump"] = "old";
+        log = new List<string>();
+        scope = new StatefulScope(state, log);
+        replaced = new SdImportResult { Name = "FB_Pump", Kind = "FB", ReplacesExisting = true };
+        nameLookup = false;
+        StatefulScope reportedScope = scope;
+        RunCoreFor(() => reportedScope, () =>
+        {
+            reportedScope.State["FB_Pump"] = "new";
+            SdPostCheckAccess access = Access(reportedScope, "FB_Pump", "");
+            access.Reported = () => "FB_Pump (reported)";
+            access.FindImported = () => { nameLookup = true; return null; };
+            SimaticSdLogic.ApplySdPostChecks(replaced, false, "PLC_1", access);
+            return "ok";
+        }, ProjectA, out outcome);
+        Check(!nameLookup && scope.Commits == 1 && state["FB_Pump"] == "new" && replaced.Number == 5, "R4: an override with a reported object commits");
     }
 }
