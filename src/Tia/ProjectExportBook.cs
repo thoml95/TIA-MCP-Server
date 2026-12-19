@@ -113,11 +113,8 @@ namespace TiaOpennessMcp.Tia
         public string Target(string rel)
         {
             string key = Normalize(rel);
-            if (!IsCanonicalInsideRoot(key))
+            if (!CheckGeneratedPath(key))
             {
-                if (!_cleanupSuspended)
-                    Report.Warnings.Add("No stale files are removed in this run, because an object or group name has the form of a Windows 8.3 short name; its previous files may be among them.");
-                _cleanupSuspended = true;
                 throw new InvalidOperationException(
                     $"'{key}' is not written: a name in it has the form of a Windows 8.3 short name or is not a plain name, so it could stand for another file. Rename the object.");
             }
@@ -146,6 +143,7 @@ namespace TiaOpennessMcp.Tia
             {
                 string key = Normalize(rel);
                 if (key.Length == 0) continue;
+                CheckGeneratedPath(key);
                 if (key.EndsWith("/", StringComparison.Ordinal)) _keepPrefixes.Add(key); else _keep.Add(key);
             }
         }
@@ -157,6 +155,8 @@ namespace TiaOpennessMcp.Tia
         /// </summary>
         public void Try(string what, Action action, Func<Exception, bool>? alsoHandled = null, params string[] keepOnFailure)
         {
+            // Checked before the step runs: a step can fail before it reaches Target (for example an Openness error).
+            foreach (string rel in keepOnFailure ?? new string[0]) CheckGeneratedPath(Normalize(rel));
             try { action(); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException || (alsoHandled != null && alsoHandled(ex)))
             {
@@ -225,8 +225,10 @@ namespace TiaOpennessMcp.Tia
                 foreach (string rel in _oldFileOrder.Where(f => !current.Contains(f)))
                 {
                     // A failed object keeps its previous manifest entries, also without remove_stale.
+                    // Removed together with its object (a dropped .s7res): never listed again.
+                    if (_removedByObject.Contains(rel)) continue;
                     if (IsKept(rel) || _cleanupSuspended) { _files.Add(rel); continue; }
-                    if (!_removeStale || _removedByObject.Contains(rel)) continue;
+                    if (!_removeStale) continue;
                     try
                     {
                         string full = Full(rel);
@@ -292,6 +294,21 @@ namespace TiaOpennessMcp.Tia
                 try { if (File.Exists(temp)) File.Delete(temp); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
             }
+        }
+
+        /// <summary>
+        /// False for a path the export would write that is not canonical (8.3 short-name form): stale cleanup is then
+        /// suspended for the run, because the object's previous files under a long name cannot be told apart. A folder
+        /// prefix ending in '/' is checked without the trailing separator.
+        /// </summary>
+        private bool CheckGeneratedPath(string key)
+        {
+            string path = key.TrimEnd('/');
+            if (path.Length == 0 || IsCanonicalInsideRoot(path)) return true;
+            if (!_cleanupSuspended)
+                Report.Warnings.Add("No stale files are removed in this run, because an object or group name has the form of a Windows 8.3 short name; its previous files may be among them.");
+            _cleanupSuspended = true;
+            return false;
         }
 
         private bool IsKept(string rel) =>

@@ -334,7 +334,10 @@ namespace TiaOpennessMcp.Tia
             return list;
         }
 
-        private void WalkAllPlcs(Action<Device, DeviceItem, PlcSoftware> callback)
+        private void WalkAllPlcs(Action<Device, DeviceItem, PlcSoftware> callback) => WalkAllPlcs(_project!, callback);
+
+        // Enumerates the PLCs of the given project (a caller that captured its project keeps using it).
+        private static void WalkAllPlcs(Project project, Action<Device, DeviceItem, PlcSoftware> callback)
         {
             void InspectDevice(Device dev)
             {
@@ -357,7 +360,7 @@ namespace TiaOpennessMcp.Tia
                 }
             }
 
-            foreach (Device dev in _project!.Devices)
+            foreach (Device dev in project.Devices)
                 InspectDevice(dev);
 
             void WalkGroup(DeviceUserGroup grp)
@@ -368,7 +371,7 @@ namespace TiaOpennessMcp.Tia
                     WalkGroup(sub);
             }
 
-            foreach (DeviceUserGroup grp in _project.DeviceGroups)
+            foreach (DeviceUserGroup grp in project.DeviceGroups)
                 WalkGroup(grp);
         }
 
