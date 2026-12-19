@@ -289,8 +289,10 @@ namespace TiaOpennessMcp.Tia
             string root = Path.GetFullPath(outputDirectory);
             Directory.CreateDirectory(root);
 
-            // Read once: the manifest gets this name even if the attached project changes while the export runs.
-            string projectName = _project!.Name;
+            // Captured once: every step (PLCs, hardware, manifest name) uses this project even if another request
+            // attaches a different project while the export runs (the project-switch lock comes with the import PR).
+            Project project = _project!;
+            string projectName = project.Name;
             var book = new ProjectExportBook(root, removeStale);
             var report = book.Report;
 
@@ -414,9 +416,10 @@ namespace TiaOpennessMcp.Tia
             {
                 Try("hardware AML", () =>
                 {
-                    var provider = GetCaxProvider();
+                    var provider = project.GetService<CaxProvider>()
+                        ?? throw new InvalidOperationException("The CaxProvider service is not available. The user must be in the 'Siemens TIA Openness' Windows group.");
                     TransferResult? cax = null;
-                    bool changed = ExportViaTemp(f => { cax = provider.Export(_project!, f); }, book.Target("hardware/project.aml"), NormalizeAml);
+                    bool changed = ExportViaTemp(f => { cax = provider.Export(project, f); }, book.Target("hardware/project.aml"), NormalizeAml);
                     Record("hardware/project.aml", changed);
                     if (cax != null && cax.State == TransferResultState.Error)
                         report.Errors.Add("hardware AML: CAx export reported errors: " + string.Join(" | ", FlattenCaxMessages(cax.Messages).Take(10)));
