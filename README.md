@@ -4,7 +4,7 @@
 [![Simulation](https://img.shields.io/badge/Simulation-S7--PLCSIM%20Advanced%20V8.0-008080.svg)](https://support.industry.siemens.com)
 [![Protocol](https://img.shields.io/badge/MCP-2024--11--05-blue.svg)](https://modelcontextprotocol.io)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.8%20x64-512BD4.svg)](https://dotnet.microsoft.com)
-[![Version](https://img.shields.io/badge/Version-v3.0.1-blue.svg)](#version-history--bug-fixes)
+[![Version](https://img.shields.io/badge/Version-v3.1.0-blue.svg)](#version-history--bug-fixes)
 [![Tools](https://img.shields.io/badge/Tools-195%20Registered-brightgreen.svg)](#complete-tools-reference-dictionary-195-tools)
 [![License](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
@@ -681,7 +681,7 @@ The MCP server provides automated online sequence validation against S7-PLCSIM A
 
 ### 1. Prerequisites
 - **Operating System**: Windows 10/11 x64 or Windows Server 2022.
-- **Siemens TIA Portal**: V21 installed with Openness option enabled.
+- **Siemens TIA Portal**: V21 or V21.1 installed with Openness option enabled. V21.1 uses the V21 Openness API, so the same build runs on both; live tests so far ran on V21.0.
 - **S7-PLCSIM Advanced**: V8.0 (required for live virtual controller I/O and sequence testing).
 - **Runtime**: .NET Framework 4.8 (pre-installed on Windows 10/11).
 
@@ -994,7 +994,11 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 
 ## Version History & Bug Fixes
 
-### [Unreleased]
+### [v3.1.0] - 2026-12-19
+* Highlight: SIMATIC SD support (TIA Portal V21). Read blocks and UDTs as SIMATIC SD (`tia_get_block_code` with `format: "sd"`), export them for Git (`tia_export_project_files` with `block_format`), import or replace one block or UDT (`tia_import_sd_block`), and export, create and delete project-library types as SIMATIC SD (`tia_export_library_type_sd`, `tia_create_library_type_from_sd`, `tia_delete_library_type`). `plc_go_offline` ends TIA Portal's online connection, which SIMATIC SD calls need.
+* 5 new tools, 195 in total (190 in v3.0.1).
+* Compatibility: TIA Portal V21 and V21.1 (same build, see the V21 / V21.1 entry below). S7-PLCSIM Advanced V8.0 is unchanged.
+* Updated the reported MCP server version and assembly metadata to v3.1.0.
 * New tool `plc_go_offline` (195 tools): ends TIA Portal's own online connection to a PLC with `OnlineProvider.GoOffline`, like "Go offline" in TIA Portal. Nothing is written to the CPU and the project is not changed, but a CPU in HOLD (testing with breakpoints) always goes to STOP when TIA Portal goes offline, and Openness cannot read the CPU operating state. So the call only reports the state unless `confirm: true` is passed. It does nothing when the PLC is already offline, and waits up to 10 s while TIA Portal is still connecting or disconnecting. TIA Portal refuses SIMATIC SD exports and imports while the PLC is online, and until now the connection could only be ended in the TIA Portal UI (`plc_online_disconnect` only closes the server's own S7CommPlus connection).
 * SIMATIC SD (read only): `tia_get_block_code` has `format: "sd"`. It returns the `.s7dcl` document in `Source` (`SourceFileExtension` `.s7dcl`) and the `.s7res` YAML with multilingual comments in the new `SdResources` field. It uses `PlcBlock.ExportAsDocuments` and `PlcType.ExportAsDocuments` (TIA Portal V21) and works for LAD, FBD, SCL, mixed-language blocks, DBs and UDTs. STL and GRAPH are rejected with a hint to use `source` or `xml`, and so are know-how protected objects. `auto` is unchanged.
 * `tia_export_project_files` has a new `block_format` parameter: `simaticml` (default, unchanged), `sd` or `both`. With `sd`, blocks and UDTs are written as `<name>.s7dcl` (and `<name>.s7res` when there are multilingual comments). STL and GRAPH blocks keep their `.xml` and are listed in the new `Warnings` field.
