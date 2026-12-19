@@ -1643,10 +1643,15 @@ internal static class PlcBlockToolTests
 
     private static List<string> Publish(string source, string target, string baseName, Action<string, string> replace, Action<string> delete)
     {
+        return Publish(source, target, baseName, true, replace, delete);
+    }
+
+    private static List<string> Publish(string source, string target, string baseName, bool sdFormat, Action<string, string> replace, Action<string> delete)
+    {
         MethodInfo method = typeof(TiaManager).GetMethod("PublishLibraryDocuments", BindingFlags.NonPublic | BindingFlags.Static);
         try
         {
-            return (List<string>)method.Invoke(null, new object[] { source, target, baseName, replace, delete });
+            return (List<string>)method.Invoke(null, new object[] { source, target, baseName, sdFormat, replace, delete });
         }
         catch (TargetInvocationException error)
         {
@@ -1754,6 +1759,34 @@ internal static class PlcBlockToolTests
         Check(File.ReadAllText(Path.Combine(target, "Pump.s7dcl")) == "old dcl" && File.ReadAllText(Path.Combine(target, "Pump.s7res")) == "old res", "L3c: the declaration is restored next to its old resources");
         Check(File.Exists(Path.Combine(target, "Pump.libinfo")) && File.Exists(Path.Combine(target, "Pump.libint")) && Directory.GetFiles(target).Length == 6, "L3c: nothing else changed, no leftovers");
 
+        // L3d: another format (SimaticML) deletes no SD documents.
+        foreach (string file in Directory.GetFiles(source)) File.Delete(file);
+        File.WriteAllText(Path.Combine(source, "Pump.xml"), "<xml/>");
+        SeedLibraryTarget(target);
+        removed = Publish(source, target, "Pump", false, null, null);
+        Check(removed.Count == 0 && File.ReadAllText(Path.Combine(target, "Pump.xml")) == "<xml/>", "L3d: a SimaticML export is written and deletes nothing");
+        Check(File.Exists(Path.Combine(target, "Pump.s7dcl")) && File.Exists(Path.Combine(target, "Pump.s7res")) && File.Exists(Path.Combine(target, "Pump.libinfo")), "L3d: the SD documents stay");
+
+        // L3e: an SD export without its declaration (only metadata) changes nothing.
+        foreach (string file in Directory.GetFiles(source)) File.Delete(file);
+        File.WriteAllText(Path.Combine(source, "Pump.libinfo"), "new info");
+        SeedLibraryTarget(target);
+        Throws<InvalidOperationException>(() => Publish(source, target, "Pump", true, null, null), "L3e: an SD export without .s7dcl is refused", "wrote no Pump.s7dcl");
+        Check(File.ReadAllText(Path.Combine(target, "Pump.s7dcl")) == "old dcl" && File.ReadAllText(Path.Combine(target, "Pump.libinfo")) == "old info" && Directory.GetFiles(target).Length == 6, "L3e: nothing in the folder changed");
+
+        // L3f: the published files are byte-identical to the export (BOM and non-UTF-8 bytes kept).
+        foreach (string file in Directory.GetFiles(source)) File.Delete(file);
+        byte[] dclBytes = new byte[] { 0xEF, 0xBB, 0xBF, 0x46, 0x42, 0x0D, 0x0A };
+        byte[] intBytes = new byte[] { 0xFF, 0xFE, 0x41, 0x00, 0xE4, 0x00 };
+        File.WriteAllBytes(Path.Combine(source, "Pump.s7dcl"), dclBytes);
+        File.WriteAllBytes(Path.Combine(source, "Pump.libint"), intBytes);
+        SeedLibraryTarget(target);
+        Publish(source, target, "Pump", true, null, null);
+        Check(File.ReadAllBytes(Path.Combine(target, "Pump.s7dcl")).SequenceEqual(dclBytes) && File.ReadAllBytes(Path.Combine(target, "Pump.libint")).SequenceEqual(intBytes), "L3f: bytes are kept exactly");
+
+        Check(SimaticSdLogic.IsSdFormat("SimaticSD") && !SimaticSdLogic.IsSdFormat("SimaticML") && !SimaticSdLogic.IsSdFormat("SCL") && !SimaticSdLogic.IsSdFormat(null), "L3: SD format detection");
+        Check(SimaticSdLogic.IsFailedTransferState("Error") && SimaticSdLogic.IsFailedTransferState("Failure") && !SimaticSdLogic.IsFailedTransferState("Success") && !SimaticSdLogic.IsFailedTransferState("Warning"), "L3: failed transfer states");
+
         // L4: a failure message after many warnings is still found.
         File.WriteAllText(Path.Combine(dir, "PumpNew.s7dcl"), "FUNCTION_BLOCK \"PumpNew\"\nBEGIN\nEND_FUNCTION_BLOCK\n");
         FakeCreateAccess noisy = Api(new FakePlc("PLC_1"));
@@ -1787,6 +1820,28 @@ internal static class PlcBlockToolTests
         {
             TiaManager.Instance.UseProjectTransactions = previous;
         }
+
+        // L7: the adapters collect TIA Portal messages through one helper without a limit.
+        var raw = new List<string>();
+        for (int i = 0; i < 60; i++) raw.Add("  Warning " + i + "  ");
+        raw.Add(null);
+        raw.Add("   ");
+        raw.Add("Syntax Error in line 3");
+        List<string> collected = LibrarySdFlow.CollectMessages(raw);
+        Check(collected.Count == 61 && collected[0] == "Warning 0" && collected[60] == "Syntax Error in line 3", "L7: message 61 is kept, blanks are dropped");
+        Check(SimaticSdLogic.LibraryImportFailure(collected) == "Syntax Error in line 3", "L7: the failure scan sees message 61");
+
+        // L8: version identity is the version GUID, not type and number.
+        var guids = new Dictionary<object, Guid>();
+        object versionA = new object(), versionB = new object(), versionA2 = new object();
+        Guid guidA = Guid.NewGuid();
+        guids[versionA] = guidA;
+        guids[versionB] = Guid.NewGuid();
+        guids[versionA2] = guidA;
+        Func<object, Guid> guidOf = v => guids[v];
+        Check(!LibrarySdFlow.IsSameVersion(versionB, versionA, guidOf), "L8: two versions (also with the same number) are different");
+        Check(LibrarySdFlow.IsSameVersion(versionA2, versionA, guidOf) && LibrarySdFlow.IsSameVersion(versionA, versionA, guidOf), "L8: the same GUID is the same version");
+        Check(!LibrarySdFlow.IsSameVersion(null, versionA, guidOf), "L8: no linked version is no match");
 
         // L6: one resolver for version numbers, used by production and the doubles.
         var versions = new List<FakeVersion> { new FakeVersion("A", "1.0.0", false), new FakeVersion("B", "1.0.0", false), new FakeVersion("C", "2.0.0", false) };

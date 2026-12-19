@@ -74,9 +74,13 @@ namespace TiaOpennessMcp.Tia
                     // whole document set is published as one unit (see PublishLibraryDocuments).
                     List<FileInfo> files = new DirectoryInfo(directory).GetFiles("*", SearchOption.AllDirectories)
                         .OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase).ToList();
+                    // A failed or incomplete export never touches output_directory.
+                    if (target != null && SimaticSdLogic.IsFailedTransferState(result.State))
+                        throw new InvalidOperationException($"SIMATIC SD export of library type '{type.Name}' V{result.Version} reported {result.State}; nothing in '{target}' was changed." +
+                            (result.Messages.Count > 0 ? " TIA Portal: " + string.Join(" | ", result.Messages.Take(10)) : ""));
                     if (target != null && files.Count > 0)
                     {
-                        List<string> removed = PublishLibraryDocuments(directory, target, baseName);
+                        List<string> removed = PublishLibraryDocuments(directory, target, baseName, SimaticSdLogic.IsSdFormat(format));
                         foreach (string path in removed)
                             result.Messages.Add($"Removed {Path.GetFileName(path)} from the previous export: the new export has no such document.");
                     }
@@ -116,32 +120,36 @@ namespace TiaOpennessMcp.Tia
         internal static readonly string[] LibraryDocumentExtensions = { SdDeclarationExtension, SdResourceExtension, ".libinfo", ".libint" };
 
         /// <summary>
-        /// Publishes the files of one library SD export (sourceDirectory, as TIA Portal wrote them) into target as one
-        /// unit: new contents go to temporary files and the previous files are backed up; when any replace or delete
-        /// fails, every document is restored and the error is rethrown, so a new declaration never stands next to old
-        /// resources. Previous managed documents of baseName (.s7dcl, .s7res, .libinfo, .libint) that the new export does not
-        /// contain are deleted in the same unit; other files in target are not touched. Returns the deleted paths.
-        /// replace and delete are test hooks (null: real file operations).
+        /// Publishes the files of one library export (sourceDirectory, as TIA Portal wrote them) into target as one unit,
+        /// byte-identical: new contents go to temporary files and the previous files are backed up; when any replace or
+        /// delete fails, every document is restored and the error is rethrown, so a new declaration never stands next to
+        /// old resources. For a SIMATIC SD export (sdFormat) the declaration baseName.s7dcl must be part of it (else
+        /// nothing is changed), and previous managed documents of baseName (.s7dcl, .s7res, .libinfo, .libint) that the
+        /// new export does not contain are deleted in the same unit. Another format (SimaticML, SCL) deletes nothing.
+        /// Other files in target are never touched. Returns the deleted paths. replace and delete are test hooks
+        /// (null: real file operations).
         /// </summary>
-        internal static List<string> PublishLibraryDocuments(string sourceDirectory, string target, string baseName,
+        internal static List<string> PublishLibraryDocuments(string sourceDirectory, string target, string baseName, bool sdFormat,
             Action<string, string>? replace = null, Action<string>? delete = null)
         {
             string source = Path.GetFullPath(sourceDirectory);
-            var documents = new List<KeyValuePair<string, string>>();
+            var documents = new List<KeyValuePair<string, byte[]>>();
             var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (FileInfo file in new DirectoryInfo(source).GetFiles("*", SearchOption.AllDirectories).OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase))
             {
                 string relative = file.FullName.Substring(source.Length).TrimStart('\\', '/');
                 string written = Path.Combine(target, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(written)!);
-                documents.Add(new KeyValuePair<string, string>(written, File.ReadAllText(file.FullName)));
+                documents.Add(new KeyValuePair<string, byte[]>(written, File.ReadAllBytes(file.FullName)));
                 targets.Add(Path.GetFullPath(written));
             }
-            var deletions = LibraryDocumentExtensions
+            if (sdFormat && !targets.Contains(Path.GetFullPath(Path.Combine(target, baseName + SdDeclarationExtension))))
+                throw new InvalidOperationException($"The SIMATIC SD export wrote no {baseName}{SdDeclarationExtension}; nothing in '{target}' was changed.");
+            var deletions = !sdFormat ? new List<string>() : LibraryDocumentExtensions
                 .Select(ext => Path.GetFullPath(Path.Combine(target, baseName + ext)))
                 .Where(path => !targets.Contains(path) && File.Exists(path))
                 .ToList();
-            WriteSdDocumentsAtomically(documents, deletions, replace, delete);
+            WriteDocumentBytesAtomically(documents, deletions, replace, delete);
             return deletions;
         }
 
@@ -306,7 +314,7 @@ namespace TiaOpennessMcp.Tia
                 try { linked = instance.GetService<LibraryTypeInstanceInfo>()?.LibraryTypeVersion; }
                 catch (Exception ex) when (!(ex is OutOfMemoryException)) { return false; }
                 // The version GUID identifies exactly this version; type GUID and number could match a duplicate.
-                return linked != null && (linked.Equals(expected) || linked.Guid == expected.Guid);
+                return LibrarySdFlow.IsSameVersion(linked, expected, v => ((LibraryTypeVersion)v).Guid);
             }
 
             public void Release(object version, Version? number, string author, string comment)
@@ -328,8 +336,7 @@ namespace TiaOpennessMcp.Tia
             private static LibrarySdTransfer Transfer(TransferResultState state, TransferResultMessageComposition messages, LibraryTypeVersion? version)
             {
                 var transfer = new LibrarySdTransfer { State = state.ToString(), Success = state == TransferResultState.Success, Version = version };
-                foreach (TransferResultMessage message in messages)
-                    if (!string.IsNullOrWhiteSpace(message.Message)) transfer.Messages.Add(message.Message.Trim());
+                transfer.Messages.AddRange(LibrarySdFlow.CollectMessages(messages.Cast<TransferResultMessage>().Select(m => m.Message)));
                 return transfer;
             }
         }

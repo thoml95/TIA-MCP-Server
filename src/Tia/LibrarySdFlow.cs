@@ -275,6 +275,25 @@ namespace TiaOpennessMcp.Tia
                 ?? throw new ArgumentException($"'{typeName}' has no version {wanted}. Versions: {string.Join(", ", all.Select(numberOf))}.");
         }
 
+        /// <summary>
+        /// Every non-empty message of a TIA Portal transfer, trimmed and in order, without a limit: the failure scan must
+        /// see a syntax error after any number of warnings. The adapters collect messages only through this method.
+        /// </summary>
+        public static List<string> CollectMessages(IEnumerable<string?> messages)
+        {
+            var list = new List<string>();
+            foreach (string? message in messages)
+                if (!string.IsNullOrWhiteSpace(message)) list.Add(message!.Trim());
+            return list;
+        }
+
+        /// <summary>
+        /// True when the linked type version is exactly the expected one: the same object or the same version GUID.
+        /// Type GUID and version number are not enough, because two versions can share a number.
+        /// </summary>
+        public static bool IsSameVersion(object? linked, object expected, Func<object, Guid> guidOf) =>
+            linked != null && (linked.Equals(expected) || guidOf(linked) == guidOf(expected));
+
         private static Version ParseNumber(string number) =>
             Version.TryParse(number, out Version? parsed) ? parsed : throw new InvalidOperationException($"TIA Portal returned the version number '{number}', which is not a version.");
 

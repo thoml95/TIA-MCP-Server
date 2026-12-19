@@ -545,6 +545,17 @@ namespace TiaOpennessMcp.Tia
         }
 
         /// <summary>The requested format if TIA Portal offers it, else the offered format that names SIMATIC SD.</summary>
+        /// <summary>True for the SIMATIC SD export format (V21: "SimaticSD"), false for SimaticML, SCL, UDT and others.</summary>
+        public static bool IsSdFormat(string? format) =>
+            !string.IsNullOrEmpty(format) &&
+            (format!.IndexOf("SimaticSD", StringComparison.OrdinalIgnoreCase) >= 0 || format.IndexOf("SIMATIC SD", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             format.IndexOf("s7dcl", StringComparison.OrdinalIgnoreCase) >= 0);
+
+        /// <summary>True when a transfer state name says the transfer failed (Error, Failure, Failed).</summary>
+        public static bool IsFailedTransferState(string? state) =>
+            !string.IsNullOrEmpty(state) &&
+            (state!.IndexOf("Error", StringComparison.OrdinalIgnoreCase) >= 0 || state.IndexOf("Fail", StringComparison.OrdinalIgnoreCase) >= 0);
+
         public static string PickSdFormat(IReadOnlyList<string> offered, string? requested, string typeName)
         {
             if (!string.IsNullOrWhiteSpace(requested))

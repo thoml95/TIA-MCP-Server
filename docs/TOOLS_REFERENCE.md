@@ -2629,7 +2629,7 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   `SimaticSD` entry of `GetSupportedExportFormats`, which in V21 also lists `SimaticML…` and `SCL` or `UDT`).
 - **Returns:** `Library`, `TypeName`, `TypeId`, `TypeKind`, `Version`, `VersionState`, `Format`,
   `SupportedFormats`, `State`, `OutputDirectory`, `Documents[]` (`FileName`, `Bytes`, `Path` or `Content`),
-  `Messages` (only for a non-success state).
+  `Messages` (TIA Portal's messages for a non-success state, and the documents removed from `output_directory`).
 - TIA Portal V21 refuses type versions of a global library ("Cannot export a version of a type in the global
   library"); copy the type into the project library first. Serialized, not wrapped in a transaction.
 - TIA Portal refuses to export over existing files ("already exists"), so the export always goes into an own
@@ -2638,7 +2638,9 @@ The three SIMATIC SD library tools work with the project library only (no `libra
   `.s7res`) all previous documents are restored and the error is reported; a new declaration never stands next to
   old resources. A previous `<type>.s7dcl`, `.s7res`, `.libinfo` or `.libint` that the new export does not contain
   (for example an `.s7res` after the last comment was removed) is deleted in the same unit and listed in `Messages`;
-  other files in the folder are not touched.
+  other files in the folder are not touched. Files are published byte-identical (no re-encoding, so `.libint` hashes
+  still match). A failed export (state `Error`) or an SD export without the `.s7dcl` changes nothing in
+  `output_directory`. With another `export_format` (SimaticML, SCL) no SD document is removed.
 - An explicit `version` that two versions of the type share is refused instead of picking one of them.
 
 ### `tia_create_library_type_from_sd`
