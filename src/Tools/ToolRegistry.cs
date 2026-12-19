@@ -41,6 +41,35 @@ namespace TiaOpennessMcp.Tools
 
         public CallToolResult Execute(string toolName, JsonElement? args)
         {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            TiaOpennessMcp.Server.ServerStats.ToolCallStarted();
+            CallToolResult? result = null;
+            try
+            {
+                result = ExecuteCore(toolName, args);
+                return result;
+            }
+            finally
+            {
+                timer.Stop();
+                bool isError = result == null || result.IsError;
+                TiaOpennessMcp.Server.ServerStats.ToolCallFinished(
+                    toolName, timer.ElapsedMilliseconds, isError, isError ? FirstText(result) : null);
+            }
+        }
+
+        private static string? FirstText(CallToolResult? result)
+        {
+            if (result?.Content == null) return "Unhandled exception";
+            foreach (var item in result.Content)
+            {
+                if (!string.IsNullOrEmpty(item?.Text)) return item!.Text;
+            }
+            return null;
+        }
+
+        private CallToolResult ExecuteCore(string toolName, JsonElement? args)
+        {
             if (_handlers.TryGetValue(toolName, out var handler))
             {
                 try

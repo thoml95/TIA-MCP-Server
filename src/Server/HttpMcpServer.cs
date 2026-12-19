@@ -149,6 +149,7 @@ namespace TiaOpennessMcp.Server
                 : rawPath;
             var requestTimer = Stopwatch.StartNew();
             Console.Error.WriteLine($"[HttpMcpServer] Request: {req.HttpMethod} {requestTarget}");
+            ServerStats.RecordHttpRequest();
 
             try
             {
@@ -177,6 +178,7 @@ namespace TiaOpennessMcp.Server
                         : "";
                     if (string.IsNullOrEmpty(providedToken) || !FixedTimeEquals(providedToken, _bearerToken))
                     {
+                        ServerStats.RecordHttpUnauthorized();
                         res.StatusCode = (int)HttpStatusCode.Unauthorized;
                         res.AddHeader("WWW-Authenticate", "Bearer");
                         res.Close();
@@ -280,19 +282,35 @@ namespace TiaOpennessMcp.Server
             var res = context.Response;
             var tia = TiaManager.Instance;
 
+            string projectName = "";
+            string projectPath = "";
+            try
+            {
+                projectName = tia.CurrentProject?.Name ?? "";
+                projectPath = tia.CurrentProject?.Path?.FullName ?? "";
+            }
+            catch (Exception ex)
+            {
+                // The project object can go stale when TIA Portal closes it; /status must still answer.
+                Console.Error.WriteLine($"[HttpMcpServer] Status: could not read the project: {ex.Message}");
+            }
+
             var statusObj = new
             {
                 server = "TiaOpennessMcp",
                 version = "3.1.0",
                 mode = _config.Server.Mode,
                 port = _config.Server.Port,
+                processId = Process.GetCurrentProcess().Id,
                 connected = tia.IsConnected,
                 attachedPid = tia.AttachedProcessId,
-                projectName = tia.CurrentProject?.Name ?? "",
-                projectPath = tia.CurrentProject?.Path?.FullName ?? "",
+                projectName,
+                projectPath,
+                plcsim = ReadPlcSimStatus(),
                 toolCount = _toolRegistry.GetTools().Count,
                 activeSseSessions = _sessions.Count,
-                uptimeSeconds = (int)(DateTime.UtcNow - _startTime).TotalSeconds
+                uptimeSeconds = (int)(DateTime.UtcNow - _startTime).TotalSeconds,
+                stats = ServerStats.Snapshot()
             };
 
             string json = JsonSerializer.Serialize(statusObj, new JsonSerializerOptions { WriteIndented = true });
@@ -303,6 +321,29 @@ namespace TiaOpennessMcp.Server
             res.ContentLength64 = bytes.Length;
             await res.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
             res.Close();
+        }
+
+        /// <summary>
+        /// Cached PLCSIM Advanced connection state only (no runtime API call). Kept in its own method so a
+        /// missing PLCSIM Advanced API cannot break /status: the failure surfaces here and is caught.
+        /// </summary>
+        private static object ReadPlcSimStatus()
+        {
+            try
+            {
+                return ReadPlcSimStatusCore();
+            }
+            catch (Exception ex)
+            {
+                return new { connected = false, instanceName = "", error = ex.Message };
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static object ReadPlcSimStatusCore()
+        {
+            var plcSim = PlcSimManager.Instance;
+            return new { connected = plcSim.IsConnected, instanceName = plcSim.ConnectedInstanceName ?? "", error = (string?)null };
         }
 
         private async Task HandleSseConnectAsync(HttpListenerContext context)

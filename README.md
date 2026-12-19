@@ -1008,6 +1008,98 @@ Clients that use a JSON configuration (Cursor, Cline, custom orchestrators) usua
 - Setting `"requireBearerToken": false` disables authentication completely. Only do this on an isolated machine where nothing else can reach the port.
 - Browser-based clients additionally need their origin in `TIA_MCP_CORS_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:3000`). Without it, no CORS headers are sent.
 
+#### Status Endpoint (`GET /status`)
+
+`GET /status` (also `/health` and `/`) needs the bearer token like every other request. It never calls TIA Portal or PLCSIM beyond reading the cached connection state, so it is cheap to poll. Example answer:
+
+```json
+{
+  "server": "TiaOpennessMcp",
+  "version": "3.1.0",
+  "mode": "Http",
+  "port": 5001,
+  "processId": 12345,
+  "connected": true,
+  "attachedPid": 6789,
+  "projectName": "MixingLine",
+  "projectPath": "D:\\Projects\\MixingLine\\MixingLine.ap21",
+  "plcsim": { "connected": true, "instanceName": "PLC_1", "error": null },
+  "toolCount": 195,
+  "activeSseSessions": 0,
+  "uptimeSeconds": 8040,
+  "stats": {
+    "startedAt": "2026-12-19T07:12:03.1234567Z",
+    "uptimeSeconds": 8040,
+    "httpRequests": 1874,
+    "httpUnauthorized": 2,
+    "toolCalls": 412,
+    "toolErrors": 3,
+    "toolCallsInProgress": 0,
+    "topTools": [ { "name": "tia_get_block_code", "calls": 120 }, { "name": "tia_compile", "calls": 41 } ],
+    "lastToolCall": { "name": "tia_compile", "at": "2026-12-19T09:25:51.0000000Z", "secondsAgo": 12, "durationMs": 850, "isError": false },
+    "lastError": { "tool": "tia_import_sd_block", "message": "Error executing ...", "at": "2026-12-19T09:01:10.0000000Z", "secondsAgo": 1493 }
+  }
+}
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `processId` | PID of the server process. |
+| `connected`, `attachedPid`, `projectName`, `projectPath` | TIA Portal attachment (see `tia_connect`). |
+| `plcsim` | Cached PLCSIM Advanced connection (`plcsim_connect`); `error` is set only when the PLCSIM API cannot be loaded. |
+| `stats.httpRequests`, `stats.httpUnauthorized` | HTTP requests since start, and how many got `401`. |
+| `stats.toolCalls`, `stats.toolErrors`, `stats.toolCallsInProgress` | Tool calls from all transports (stdio and HTTP/SSE) since start; errors are calls that returned `isError: true` or threw. |
+| `stats.topTools` | The five most-called tools. |
+| `stats.lastToolCall`, `stats.lastError` | The last call and the last failed call (`null` until there is one). `lastError.message` is the first text of the error result, at most 300 characters. |
+
+#### Tray App: Autostart and Status Icon (`TiaMcpTray`)
+
+`tray/TiaMcpTray` is a small Windows notification-area app (WinForms, .NET Framework 4.8). It starts the server in HTTP mode when you log on, polls `/status` every 5 seconds and shows the state as an icon. It runs in your user session on purpose: TIA Portal Openness needs an interactive user session, so a Windows service does not work.
+
+**Build and first start:**
+
+```powershell
+cd C:\path\to\TIA-MCP-Server\src
+dotnet build -c Release
+cd ..\tray\TiaMcpTray
+dotnet build -c Release
+.\bin\Release\net48\TiaMcpTray.exe
+```
+
+The tray finds `TiaOpennessMcp.exe` next to itself or, in the repository layout, in `src\bin\Release\net48`. Set `TIA_MCP_BEARER_TOKEN` as a user variable first (see above); the tray reads it from the user environment and passes it to the server. The first start adds the **Start with Windows** entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TiaMcpTray`); untick it in the menu to remove it. `TiaMcpTray.exe --autostart on|off` sets it from a script, `--no-start` opens the tray without starting the server.
+
+**Icon colours:**
+
+| Icon | Meaning |
+| :--- | :--- |
+| Green | Server answers and is attached to a TIA Portal project. |
+| Yellow | Server answers but no TIA Portal instance is attached, the server is starting, busy (no answer within 4 s), or waiting for an automatic restart. |
+| Red | Server crashed or cannot start, the HTTP listener failed, the token is missing or rejected (`401`), or `TiaOpennessMcp.exe` was not found. |
+| Grey | Server stopped on purpose. |
+
+**Statistics:** hovering shows the state, the project, uptime, tool calls and errors, and the last tool call. The right-click menu shows the project, the PLCSIM instance, uptime and PID, tool calls, errors and HTTP requests, the last call and the last error, and the five most-used tools. A click on the icon (or **Show details…**) opens a window with all values, including the last error message.
+
+**Menu actions:** Start, Stop and Restart server; Open log / Open log folder; Copy MCP URL; Start with Windows; Restart server after a crash; Show notifications; Edit settings; Exit (stops the server the tray manages).
+
+**Behaviour:**
+- **Stop** sets the named event `Local\TiaOpennessMcp_Shutdown_<pid>`. The server in `--http` mode waits for it next to Ctrl+C, stops the HTTP listener and closes an open S7CommPlus connection. If the server has not exited after 15 s (or is an older build without the event), the tray kills it.
+- **Crash restart:** if the server exits without a Stop, the tray restarts it after 5, 10, 30, 60 and 120 s. After 5 restarts within 10 minutes it stops trying and shows a red icon.
+- **Already running:** if `/status` answers when the tray starts, it does not start a second server. A server with the same executable is adopted (its crashes are noticed and Stop works, but its output is not logged). Another server is only shown; Stop asks it to shut down through its event and never kills it.
+- **Log:** the server's output and the tray's own messages go to `%LOCALAPPDATA%\TiaMcpTray\logs\server-YYYYMMDD.log`; files older than 14 days are deleted. The token is never logged.
+- **Rebuilding:** stop the server from the tray before `dotnet build`, because the running server locks its output folder. After the build, start it again (the Openness dialog in TIA Portal appears again on the next `tia_connect` if the executable changed).
+
+**Settings** (`%LOCALAPPDATA%\TiaMcpTray\settings.json`, created on first start; restart the tray after editing):
+
+| Key | Default | Meaning |
+| :--- | :--- | :--- |
+| `ServerExePath` | `""` | Full path of `TiaOpennessMcp.exe`. Empty: next to the tray, then `src\bin\Release\net48` (or `Debug`) in the repository. |
+| `ServerArguments` | `"--http"` | Server arguments. Keep it in HTTP-only mode (for example `--http --port 5002`); `HttpAndStdio` exits at once without a stdio client. |
+| `StatusUrl` | `""` | Empty: `server.host` from the server's `config.json` plus `status`. |
+| `PollIntervalSeconds` | `5` | Poll interval, 1 to 300 seconds. |
+| `StartServerOnLaunch` | `true` | Start the server when the tray starts. |
+| `AutoRestart` | `true` | Restart the server after a crash (also in the menu). |
+| `ShowNotifications` | `true` | Balloon notifications on crashes and state changes (also in the menu). |
+
 ---
 
 ### 6. First-Time Connection Checklist & Troubleshooting
@@ -1060,6 +1152,12 @@ This repository includes 3 turnkey agent skills located in `.agents/skills/`:
 ---
 
 ## Version History & Bug Fixes
+
+### [Unreleased]
+* New: `TiaMcpTray` (`tray/TiaMcpTray`), a Windows tray app that starts the server in HTTP mode at logon, shows its state as a green/yellow/red/grey icon with statistics in the tooltip and the right-click menu, restarts it after a crash, and offers Start/Stop/Restart, log, URL copy and autostart toggles. See *Tray App* in the HTTP/SSE daemon section.
+* `/status` reports `processId`, the cached PLCSIM connection (`plcsim`) and usage statistics (`stats`: HTTP requests, 401s, tool calls, errors, calls in progress, the five most-used tools, last call, last error). Existing fields are unchanged.
+* `--http` mode also shuts down cleanly when the named event `Local\TiaOpennessMcp_Shutdown_<pid>` is set, so a supervisor without a console can stop it.
+* `/status` no longer fails when reading the project name throws (for example after TIA Portal closed the project).
 
 ### [v3.1.0] - 2026-12-19
 * Highlight: SIMATIC SD support (TIA Portal V21). Read blocks and UDTs as SIMATIC SD (`tia_get_block_code` with `format: "sd"`), export them for Git (`tia_export_project_files` with `block_format`), import or replace one block or UDT (`tia_import_sd_block`), and export, create and delete project-library types as SIMATIC SD (`tia_export_library_type_sd`, `tia_create_library_type_from_sd`, `tia_delete_library_type`). `plc_go_offline` ends TIA Portal's online connection, which SIMATIC SD calls need.

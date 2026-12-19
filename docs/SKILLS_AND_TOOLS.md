@@ -891,7 +891,7 @@ project here. Use the per-case plans:
 | Test Item | Verification Procedure | Expected Result | Status |
 | :--- | :--- | :--- | :---: |
 | **Server Startup** | `.\TiaOpennessMcp.exe` | Loads `config.json`, starts HTTP on port 5001 | **PASSED** |
-| **Health Check** | `GET http://localhost:5001/status` | Returns connection state, PID, and the registered tool count (153 in v2.14.0). | **Runtime check pending** |
+| **Health Check** | `GET http://localhost:5001/status` | Returns connection state, PIDs, project, PLCSIM connection, the registered tool count and usage statistics (`stats`). Needs the bearer token. The tray app `TiaMcpTray` polls it. | **Runtime check pending** |
 | **Tool Registry** | `POST /mcp` with `tools/list` | Lists all 153 registered tool definitions in v2.14.0. | **Runtime check pending** |
 | **PLCSIM Live Connect** | `plcsim_connect` on `PLC_1` | Attaches to virtual S7-1500 controller, caches tags | **PASSED** |
 | **Live Tag I/O** | `plcsim_read_tag` & `write_tag` | Reads/writes DB variables with zero COM overhead | **PASSED** |

@@ -44,6 +44,16 @@ The server exposes these read-only Markdown resources through `resources/list` a
 | `tia://docs/hmi-javascript-type-definitions` | Bundled TypeScript declaration subset for documented WinCC Unified runtime APIs. |
 
 Use the live tool schemas as the authority for currently available tool names and arguments.
+
+## HTTP Status Endpoint
+
+Not a tool: in HTTP mode, `GET /status` (also `/health`, `/`) returns the server state as JSON and needs the bearer token
+like every other request. Besides the TIA Portal attachment (`connected`, `attachedPid`, `projectName`, `projectPath`) it
+reports `processId`, the cached PLCSIM Advanced connection (`plcsim.connected`, `plcsim.instanceName`) and usage
+statistics in `stats`: `httpRequests`, `httpUnauthorized`, `toolCalls`, `toolErrors` (calls that returned
+`isError: true` or threw), `toolCallsInProgress`, `topTools` (five most-called), `lastToolCall` and `lastError`. Tool
+calls are counted for every transport. The tray app `TiaMcpTray` polls this endpoint; see the README for the full
+example and field table.
 The bundled Openness assemblies cover authoring APIs, not the complete WinCC Unified runtime-script declaration surface. The JavaScript type-definition resource is an explicitly scoped subset based on APIs documented by this server; it is not a Siemens-generated V21 declaration file. It omits unverified tag-read and direct item-object access APIs.
 
 ---

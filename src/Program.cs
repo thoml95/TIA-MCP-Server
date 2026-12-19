@@ -172,9 +172,34 @@ namespace TiaOpennessMcp
                     e.Cancel = true;
                     exitEvent.Set();
                 };
-                exitEvent.WaitOne();
+                // A named event lets a supervisor without a console (the tray app) ask for a clean shutdown:
+                // it sets Local\TiaOpennessMcp_Shutdown_<pid> instead of killing the process.
+                using (var shutdownEvent = CreateShutdownEvent())
+                {
+                    if (shutdownEvent != null)
+                        WaitHandle.WaitAny(new WaitHandle[] { exitEvent, shutdownEvent });
+                    else
+                        exitEvent.WaitOne();
+                }
+                Console.Error.WriteLine("[Program] Shutdown requested.");
                 httpServer?.Stop();
                 PlcOnline.PlcOnlineManager.ShutdownIfOpen();
+            }
+        }
+
+        /// <summary>Name of the event that asks this process to shut down; see the tray app.</summary>
+        public static string ShutdownEventName(int processId) => $"Local\\TiaOpennessMcp_Shutdown_{processId}";
+
+        static EventWaitHandle? CreateShutdownEvent()
+        {
+            try
+            {
+                return new EventWaitHandle(false, EventResetMode.ManualReset, ShutdownEventName(System.Diagnostics.Process.GetCurrentProcess().Id));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[Program] Shutdown event not available: {ex.Message}");
+                return null;
             }
         }
 
