@@ -309,7 +309,7 @@ namespace TiaOpennessMcp.Tia
             }
 
             var plcs = new List<PlcSoftware>();
-            WalkAllPlcs((dev, item, plc) =>
+            WalkAllPlcs(project, (dev, item, plc) =>
             {
                 if (string.IsNullOrEmpty(plcName) || string.Equals(plc.Name, plcName, StringComparison.OrdinalIgnoreCase)) plcs.Add(plc);
             });
