@@ -925,6 +925,73 @@ To run the server as a persistent HTTP/SSE service accessible across multiple ag
 - **Health & Telemetry**: `GET http://localhost:5001/status`
 - **Console diagnostics**: HTTP method/path, response status and duration, JSON-RPC methods, and tool execution progress are logged to stderr. Timeouts and request/tool errors are logged as they occur. Query strings and request bodies are omitted by default; to log them, set `"logHttpRequestDetails": true` in the `server` section of `config.json`. This can expose session IDs, credentials, PLC values, and project data in console logs.
 
+#### Bearer Token Authentication
+
+The HTTP/SSE listener requires a bearer token by default (`"requireBearerToken": true` in the `server` section of `config.json`). The server reads the token **only** from the environment variable `TIA_MCP_BEARER_TOKEN`; it is never stored in `config.json`. Every HTTP request, including `/status` and `/health`, must send the header `Authorization: Bearer <token>`. Requests without it, or with a different token, get `401 Unauthorized`. Only CORS preflight (`OPTIONS`) requests are exempt.
+
+If the variable is missing or empty, the HTTP listener does not start and stderr shows `[Program] Failed to start HTTP server: Set the TIA_MCP_BEARER_TOKEN environment variable before starting the HTTP server.` In `HttpAndStdio` mode, stdio keeps working; in `--http` mode, the process keeps running but serves nothing.
+
+**1. Generate a token.** Any long random string works. To create a 256-bit random token in PowerShell:
+
+```powershell
+$bytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+$token   # copy this value; you need it for the clients
+```
+
+**2. Make the token available to the server.** Pick one of these options:
+
+```powershell
+# a) Current PowerShell session only, then start the server from the same window:
+$env:TIA_MCP_BEARER_TOKEN = $token
+.\release\TiaOpennessMcp.exe --http --port 5001
+
+# b) Permanently for your Windows user (open a NEW terminal or restart the app afterwards):
+[Environment]::SetEnvironmentVariable("TIA_MCP_BEARER_TOKEN", $token, "User")
+```
+
+The client setups in sections 1 to 4 start the server with `--stdio`. In that mode the HTTP listener does not run and **no token is needed**.
+
+If an MCP client starts the server without `--stdio` (mode from `config.json`, default `HttpAndStdio`), the HTTP listener runs as well and the server inherits the client's environment. Either set the user variable (option b) and restart the client, or put the token into the `env` block of the client's server entry, for example in `claude_desktop_config.json` or `mcp_config.json`:
+
+```json
+"tia-portal-v21": {
+  "command": "C:\\path\\to\\TIA-MCP-Server\\release\\TiaOpennessMcp.exe",
+  "args": [],
+  "env": { "TIA_MCP_BEARER_TOKEN": "<your-token>" }
+}
+```
+
+**3. Configure the HTTP client.** Send the same token with every request:
+
+```powershell
+# Quick check: returns the status JSON with the token, 401 without it
+Invoke-RestMethod http://localhost:5001/status -Headers @{ Authorization = "Bearer $env:TIA_MCP_BEARER_TOKEN" }
+curl.exe -i -H "Authorization: Bearer $env:TIA_MCP_BEARER_TOKEN" http://localhost:5001/status
+```
+
+For Claude Code, register the HTTP endpoint with the header:
+
+```powershell
+claude mcp add --transport http tia-portal-v21 http://localhost:5001/mcp --header "Authorization: Bearer <your-token>"
+```
+
+Clients that use a JSON configuration (Cursor, Cline, custom orchestrators) usually accept a `headers` object next to the URL:
+
+```json
+"tia-portal-v21": {
+  "url": "http://localhost:5001/mcp",
+  "headers": { "Authorization": "Bearer <your-token>" }
+}
+```
+
+**Security notes:**
+- Treat the token like a password. Do not commit it, paste it into tickets, or put it into `config.json`. Anyone with the token can call every tool, including PLC download and PLCSIM control.
+- To rotate the token, set a new value, restart the server, and update all clients.
+- Setting `"requireBearerToken": false` disables authentication completely. Only do this on an isolated machine where nothing else can reach the port.
+- Browser-based clients additionally need their origin in `TIA_MCP_CORS_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:3000`). Without it, no CORS headers are sent.
+
 ---
 
 ### 6. First-Time Connection Checklist & Troubleshooting
