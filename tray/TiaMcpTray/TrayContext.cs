@@ -268,16 +268,17 @@ namespace TiaMcpTray
                         _userStopped = false;
                         _gaveUp = false;
                         CancelRestart();
+                        _launchDecisionPending = false; // the tray now watches this server
                     }
                 }
 
-                if (_launchDecisionPending)
+                // The "start on launch" decision stays pending while another server answers (one the tray
+                // could not adopt, or one that exited during adoption). It is taken at the first poll that
+                // finds the port free, or dropped when the user starts or stops the server.
+                if (_launchDecisionPending && result.Outcome == PollOutcome.Unreachable && !managed)
                 {
                     _launchDecisionPending = false;
-                    if (result.Outcome == PollOutcome.Unreachable && !managed)
-                    {
-                        started = (await StartServerCoreAsync(userAction: false, isRestart: false)).Started;
-                    }
+                    started = (await StartServerCoreAsync(userAction: false, isRestart: false)).Started;
                 }
             }
             finally
@@ -519,6 +520,7 @@ namespace TiaMcpTray
             {
                 _gaveUp = false;
                 _restarts.Clear();
+                _launchDecisionPending = false;
             }
 
             string token = ServerLocation.ReadToken();
@@ -566,6 +568,7 @@ namespace TiaMcpTray
             if (_busy) return;
             _busy = true;
             _userStopped = true;
+            _launchDecisionPending = false;
             CancelRestart();
             try
             {

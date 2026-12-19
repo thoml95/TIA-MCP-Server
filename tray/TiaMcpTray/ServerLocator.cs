@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Web.Script.Serialization;
 
 namespace TiaMcpTray
 {
@@ -132,26 +131,18 @@ namespace TiaMcpTray
 
             try
             {
-                // The server reads config.json with comments allowed; JavaScriptSerializer does not.
-                string json = StripJsonComments(File.ReadAllText(configPath));
-                var root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
-                var server = GetCaseInsensitive(root, "server") as Dictionary<string, object>;
-                if (server == null) return;
-
-                if (GetCaseInsensitive(server, "port") is object portValue)
-                {
-                    Port = Convert.ToInt32(portValue);
-                }
-                if (GetCaseInsensitive(server, "requireBearerToken") is bool require)
-                {
-                    RequireBearerToken = require;
-                }
-                if (GetCaseInsensitive(server, "host") is string host && !string.IsNullOrWhiteSpace(host))
-                {
-                    BaseUrl = NormalizeHost(host);
-                }
-                // Without server.host the server keeps its default host (port 5001), even when server.port
-                // is set: the listener prefix comes from host alone.
+                // Same parser and options as the server (ServerConfig.Load), so both agree on what the file
+                // means, including comments and invalid files (which give all defaults on both sides).
+                var cfg = System.Text.Json.JsonSerializer.Deserialize<ConfigMirror>(File.ReadAllText(configPath),
+                    new System.Text.Json.JsonSerializerOptions
+                    {
+                        PropertyNameCaseInsensitive = true,
+                        ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip
+                    });
+                var server = cfg?.Server ?? new ServerMirror();
+                Port = server.Port;
+                RequireBearerToken = server.RequireBearerToken;
+                BaseUrl = NormalizeHost(string.IsNullOrWhiteSpace(server.Host) ? "http://localhost:5001/" : server.Host);
                 StatusUrl = BaseUrl + "status";
                 if (Uri.TryCreate(BaseUrl, UriKind.Absolute, out Uri baseUri)) Port = baseUri.Port;
             }
@@ -166,42 +157,6 @@ namespace TiaMcpTray
             }
         }
 
-        /// <summary>Removes // and /* */ comments outside JSON strings.</summary>
-        internal static string StripJsonComments(string json)
-        {
-            var sb = new System.Text.StringBuilder(json.Length);
-            bool inString = false;
-            for (int i = 0; i < json.Length; i++)
-            {
-                char c = json[i];
-                if (inString)
-                {
-                    sb.Append(c);
-                    if (c == '\\' && i + 1 < json.Length) { sb.Append(json[++i]); }
-                    else if (c == '"') inString = false;
-                    continue;
-                }
-                if (c == '"') { inString = true; sb.Append(c); continue; }
-                if (c == '/' && i + 1 < json.Length && json[i + 1] == '/')
-                {
-                    // Like System.Text.Json: a line comment ends at CR or LF.
-                    while (i < json.Length && json[i] != '\n' && json[i] != '\r') i++;
-                    if (i < json.Length) sb.Append(json[i]);
-                    continue;
-                }
-                if (c == '/' && i + 1 < json.Length && json[i + 1] == '*')
-                {
-                    int end = json.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                    if (end < 0) throw new FormatException("unterminated /* comment");
-                    i = end + 1; // the loop's i++ skips the closing '/'
-                    sb.Append(' ');
-                    continue;
-                }
-                sb.Append(c);
-            }
-            return sb.ToString();
-        }
-
         /// <summary>HttpListener wildcards (+ and *) cannot be requested; use localhost instead.</summary>
         private static string NormalizeHost(string host)
         {
@@ -211,14 +166,20 @@ namespace TiaMcpTray
             return url;
         }
 
-        private static object GetCaseInsensitive(Dictionary<string, object> dict, string key)
+        /// <summary>The server section of the server's config.json, with the server's defaults.</summary>
+        private sealed class ConfigMirror
         {
-            if (dict == null) return null;
-            foreach (var kv in dict)
-            {
-                if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase)) return kv.Value;
-            }
-            return null;
+            public ServerMirror Server { get; set; } = new ServerMirror();
+        }
+
+        private sealed class ServerMirror
+        {
+            public string Host { get; set; } = "http://localhost:5001/";
+            public int Port { get; set; } = 5001;
+            public string Mode { get; set; } = "HttpAndStdio";
+            public bool EnableCors { get; set; } = true;
+            public bool RequireBearerToken { get; set; } = true;
+            public bool LogHttpRequestDetails { get; set; }
         }
     }
 }

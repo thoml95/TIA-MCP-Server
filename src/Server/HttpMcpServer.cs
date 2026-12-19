@@ -285,7 +285,20 @@ namespace TiaOpennessMcp.Server
             var res = context.Response;
             var tia = TiaManager.Instance;
 
-            ProjectInfo project = ReadProjectInfo();
+            // One consistent attachment snapshot: connection flag, PID and project details must describe the
+            // same attachment. If tia_connect/tia_disconnect changes it while the project is read, report the
+            // new attachment without details (projectBusy) instead of mixing the two.
+            var attachedProject = tia.CurrentProject;
+            int? attachedPid = tia.AttachedProcessId;
+            bool connected = attachedProject != null && tia.IsConnected;
+            ProjectInfo project = ReadProjectInfo(connected ? attachedProject : null);
+            if (!ReferenceEquals(tia.CurrentProject, attachedProject) || tia.AttachedProcessId != attachedPid)
+            {
+                attachedProject = tia.CurrentProject;
+                attachedPid = tia.AttachedProcessId;
+                connected = attachedProject != null && tia.IsConnected;
+                project = new ProjectInfo { Busy = connected };
+            }
 
             var statusObj = new
             {
@@ -294,8 +307,8 @@ namespace TiaOpennessMcp.Server
                 mode = _config.Server.Mode,
                 port = _config.Server.Port,
                 processId = Process.GetCurrentProcess().Id,
-                connected = tia.IsConnected,
-                attachedPid = tia.AttachedProcessId,
+                connected,
+                attachedPid,
                 projectName = project.Name,
                 projectPath = project.Path,
                 projectError = project.Error,
@@ -337,10 +350,8 @@ namespace TiaOpennessMcp.Server
         /// a result of a previous attachment is never shown for the current one. While a read is still running,
         /// the last known values of the current project are returned with Busy = true.
         /// </summary>
-        private ProjectInfo ReadProjectInfo()
+        private ProjectInfo ReadProjectInfo(Siemens.Engineering.Project? project)
         {
-            var tia = TiaManager.Instance;
-            var project = tia.IsConnected ? tia.CurrentProject : null;
             if (project == null) return new ProjectInfo();
 
             Task read;

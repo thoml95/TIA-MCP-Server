@@ -1071,7 +1071,7 @@ dotnet build -c Release
 .\bin\Release\net48\TiaMcpTray.exe
 ```
 
-The tray finds `TiaOpennessMcp.exe` next to itself or, in the repository layout, in `src\bin\Release\net48`. Set `TIA_MCP_BEARER_TOKEN` as a user variable first (see above); the tray reads it from the user environment and passes it to the server. The first start adds the **Start with Windows** entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TiaMcpTray`); untick it in the menu to remove it. `TiaMcpTray.exe --autostart on|off` sets it from a script, `--no-start` opens the tray without starting the server.
+The tray needs the DLLs in its output folder (it reads the server's `config.json` with the same `System.Text.Json` parser as the server), so copy the whole folder if you move it. It finds `TiaOpennessMcp.exe` next to itself or, in the repository layout, in `src\bin\Release\net48`. Set `TIA_MCP_BEARER_TOKEN` as a user variable first (see above); the tray reads it from the user environment and passes it to the server. The first start adds the **Start with Windows** entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TiaMcpTray`); untick it in the menu to remove it. `TiaMcpTray.exe --autostart on|off` sets it from a script, `--no-start` opens the tray without starting the server.
 
 **Icon colours:**
 
