@@ -1,0 +1,14 @@
+{
+  "name": "plc_go_offline",
+  "description": "End TIA Portal\u0027s own online connection to a PLC (OnlineProvider.GoOffline), like \u0027Go offline\u0027 in TIA Portal. Nothing is written to the CPU and the project is not changed; the CPU keeps its operating state. Use it before SIMATIC SD reads, exports and imports, which TIA Portal refuses while the PLC is online. Does nothing when the PLC is already offline. This is not plc_online_disconnect, which only closes this server\u0027s own S7CommPlus connection. Returns PlcName, StateBefore, StateAfter, WentOffline and Message.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "plc_name": {
+        "type": "string",
+        "description": "Exact PLC software name; required when the project has several PLCs."
+      }
+    },
+    "additionalProperties": false
+  }
+}
