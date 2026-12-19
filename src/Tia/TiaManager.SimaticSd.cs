@@ -120,7 +120,7 @@ namespace TiaOpennessMcp.Tia
         private sealed class SdPendingFile
         {
             public string Target = "";
-            public string? Content;           // null: delete the target
+            public byte[]? Content;           // null: delete the target
             public string? Temp;
             public string? Backup;            // own copy of the previous target, ReadOnly cleared
             public FileAttributes Attributes; // attributes of the previous target
@@ -141,14 +141,24 @@ namespace TiaOpennessMcp.Tia
         internal static List<bool> WriteSdDocumentsAtomically(IReadOnlyList<KeyValuePair<string, string>> documents, IReadOnlyList<string>? deletions,
             Action<string, string>? replace, Action<string>? delete)
         {
+            var encoding = new UTF8Encoding(false);
+            return WriteDocumentBytesAtomically(documents.Select(d => new KeyValuePair<string, byte[]>(d.Key, encoding.GetBytes(d.Value))).ToList(), deletions, replace, delete);
+        }
+
+        /// <summary>
+        /// WriteSdDocumentsAtomically for raw bytes: the documents are written byte-identical (no re-encoding), and a
+        /// document counts as changed when its bytes differ.
+        /// </summary>
+        internal static List<bool> WriteDocumentBytesAtomically(IReadOnlyList<KeyValuePair<string, byte[]>> documents, IReadOnlyList<string>? deletions,
+            Action<string, string>? replace, Action<string>? delete)
+        {
             replace ??= ReplaceSdDocument;
             delete ??= File.Delete;
-            var encoding = new UTF8Encoding(false);
             var changed = new List<bool>();
             var pending = new List<SdPendingFile>();
-            foreach (KeyValuePair<string, string> document in documents)
+            foreach (KeyValuePair<string, byte[]> document in documents)
             {
-                bool isChanged = !(File.Exists(document.Key) && File.ReadAllText(document.Key) == document.Value);
+                bool isChanged = !(File.Exists(document.Key) && File.ReadAllBytes(document.Key).SequenceEqual(document.Value));
                 changed.Add(isChanged);
                 if (isChanged) pending.Add(new SdPendingFile { Target = document.Key, Content = document.Value });
             }
@@ -167,7 +177,7 @@ namespace TiaOpennessMcp.Tia
                     if (entry.Content != null)
                     {
                         entry.Temp = entry.Target + ".tmp-" + token;
-                        File.WriteAllText(entry.Temp, entry.Content, encoding);
+                        File.WriteAllBytes(entry.Temp, entry.Content);
                     }
                     if (File.Exists(entry.Target))
                     {

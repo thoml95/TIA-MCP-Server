@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security;
+using System.Text.RegularExpressions;
 using System.Text;
 using System.Text.Json;
 
@@ -24,7 +25,12 @@ namespace TiaOpennessMcp.Tia
 
         private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
 
+        // A path segment that looks like a Windows 8.3 short name (PUMP~1) can alias another file.
+        private static readonly Regex ShortNameSegment = new Regex(@"~\d", RegexOptions.Compiled);
+
         private readonly string _root;
+        // _root with exactly one trailing separator (also for a drive root), for containment checks.
+        private readonly string _rootPrefix;
         private readonly bool _removeStale;
         private readonly HashSet<string> _oldFiles = new HashSet<string>(PathComparer);
         private readonly List<string> _oldFileOrder = new List<string>();
@@ -41,6 +47,7 @@ namespace TiaOpennessMcp.Tia
         public ProjectExportBook(string root, bool removeStale)
         {
             _root = Path.GetFullPath(root);
+            _rootPrefix = _root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             _removeStale = removeStale;
             Report = new ProjectExportResult { OutputDirectory = _root };
             // The previous manifest is read before anything is written: it says which files this tool manages.
@@ -70,17 +77,20 @@ namespace TiaOpennessMcp.Tia
                 {
                     string rel = element.ValueKind == JsonValueKind.String ? Normalize(element.GetString() ?? "") : "";
                     if (rel.Length == 0) continue;
-                    if (!IsInsideRoot(rel))
+                    if (!IsCanonicalInsideRoot(rel))
                     {
-                        Report.Warnings.Add($"manifest {ManifestFileName}: entry '{element}' is not a path inside the export folder and is ignored.");
+                        Report.Warnings.Add($"manifest {ManifestFileName}: entry '{element}' is not a canonical path inside the export folder and is ignored.");
                         continue;
                     }
                     if (_oldFiles.Add(rel)) _oldFileOrder.Add(rel);
                 }
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException || ex is InvalidOperationException || ex is ArgumentException)
             {
-                Report.Warnings.Add($"manifest {ManifestFileName} is not valid JSON; it is replaced and no stale files are removed.");
+                // Also text that parses but cannot be decoded (a lone surrogate): nothing of it is trusted.
+                _oldFiles.Clear();
+                _oldFileOrder.Clear();
+                Report.Warnings.Add($"manifest {ManifestFileName} is not valid JSON ({ex.Message}); it is replaced and no stale files are removed.");
             }
         }
 
@@ -176,6 +186,13 @@ namespace TiaOpennessMcp.Tia
                     {
                         string full = Full(rel);
                         if (!File.Exists(full)) continue;
+                        // A junction or symbolic link below the export folder could lead outside it: never delete through one.
+                        if (HasLinkBelowRoot(full))
+                        {
+                            Report.Warnings.Add($"stale file {rel}: a folder on its path is a junction or symbolic link, so it is not removed.");
+                            _files.Add(rel);
+                            continue;
+                        }
                         File.Delete(full);
                         Report.Removed.Add(rel);
                     }
@@ -235,21 +252,37 @@ namespace TiaOpennessMcp.Tia
         private bool IsKept(string rel) =>
             _keep.Contains(rel) || _keepPrefixes.Any(p => rel.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
-        private bool IsInsideRoot(string rel)
+        // Only canonical relative paths are managed: every segment is a plain file or folder name, so two spellings
+        // (an empty segment, a trailing dot or space, an 8.3 short name) can never name the same file.
+        private bool IsCanonicalInsideRoot(string rel)
         {
             try
             {
                 if (rel.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return false;
                 string[] parts = rel.Split('/');
-                if (parts.Any(part => part == ".." || part == "." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) return false;
+                if (parts.Any(part => part.Length == 0 || part == ".." || part == "." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+                    || part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal) || part.StartsWith(" ", StringComparison.Ordinal)
+                    || ShortNameSegment.IsMatch(part))) return false;
                 if (Path.IsPathRooted(rel)) return false;
-                string full = Path.GetFullPath(Path.Combine(_root, rel));
-                return full.StartsWith(_root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                string full = Path.GetFullPath(Path.Combine(_root, rel.Replace('/', Path.DirectorySeparatorChar)));
+                return full.StartsWith(_rootPrefix, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException || ex is SecurityException)
             {
                 return false;
             }
+        }
+
+        private bool HasLinkBelowRoot(string full)
+        {
+            string? directory = Path.GetDirectoryName(full);
+            while (directory != null && (directory + Path.DirectorySeparatorChar).StartsWith(_rootPrefix, StringComparison.OrdinalIgnoreCase)
+                   && directory.Length >= _rootPrefix.Length)
+            {
+                if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return true;
+                directory = Path.GetDirectoryName(directory);
+            }
+            return false;
         }
 
         private static string Normalize(string rel) => (rel ?? "").Replace('\\', '/');
