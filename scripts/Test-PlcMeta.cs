@@ -721,6 +721,64 @@ internal static class PlcMetaTests
             Check(!report.Success && report.Errors.Count == 1 && report.Errors[0].Contains("No stale files are removed"), "K: the unreadable manifest is reported");
             Check(report.Removed.Count == 0 && File.Exists(PumpFile(root, ".s7dcl")) && File.Exists(PumpFile(root, ".s7res")), "K: nothing is removed");
             Check(File.ReadAllBytes(manifestPath).SequenceEqual(manifestBefore), "K: the manifest is not rewritten");
+
+            // M1. Non-canonical manifest spellings of the same file are ignored, so the new export survives.
+            ClearDir(root);
+            SeedExport(root, true);
+            File.WriteAllText(manifestPath, "{\"files\":[\"plc/PLC_1//blocks/FB_Pump.s7dcl\",\"plc/PLC_1/blocks/FB_Pump.s7dcl.\",\"plc/PLC_1/blocks/FB_PU~1.S7D\",\"" + OtherBase + ".s7dcl\"]}");
+            ProjectExportBook aliases = new ProjectExportBook(root, true);
+            RecordPump(aliases, "dcl v2", "res v2", null, null);
+            RecordOther(aliases, "other v1");
+            report = aliases.Finish("Projekt1");
+            Check(report.Success && report.Removed.Count == 0 && File.ReadAllText(PumpFile(root, ".s7dcl")) == "dcl v2", "M1: aliases of a current file never delete it");
+            Check(report.Warnings.Count(w => w.Contains("not a canonical path")) == 3, "M1: three non-canonical entries are reported");
+
+            // M2. A junction below the export folder: the stale file behind it is not deleted.
+            ClearDir(root);
+            string outsideDir = root + "-junction-target";
+            Directory.CreateDirectory(outsideDir);
+            string victim = Path.Combine(outsideDir, "victim.txt");
+            File.WriteAllText(victim, "keep me");
+            string junction = Path.Combine(root, "linked");
+            try
+            {
+                System.Diagnostics.ProcessStartInfo info = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + junction + "\" \"" + outsideDir + "\"");
+                info.UseShellExecute = false;
+                info.CreateNoWindow = true;
+                info.RedirectStandardOutput = true;
+                using (System.Diagnostics.Process process = System.Diagnostics.Process.Start(info)) { process.StandardOutput.ReadToEnd(); process.WaitForExit(); }
+                Check(Directory.Exists(junction) && File.Exists(Path.Combine(junction, "victim.txt")), "M2: the junction exists");
+                File.WriteAllText(manifestPath, "{\"files\":[\"linked/victim.txt\"]}");
+                ProjectExportBook linked = new ProjectExportBook(root, true);
+                report = linked.Finish("Projekt1");
+                Check(File.Exists(victim) && report.Removed.Count == 0, "M2: a file behind a junction is not deleted");
+                Check(report.Warnings.Any(w => w.Contains("junction or symbolic link")) && ManifestFiles(root).Contains("linked/victim.txt"), "M2: reported, the entry is kept");
+            }
+            finally
+            {
+                if (Directory.Exists(junction)) Directory.Delete(junction);
+                if (File.Exists(victim)) File.Delete(victim);
+                Directory.Delete(outsideDir, true);
+            }
+
+            // M3. A trailing separator in the export folder still recognizes the previous entries.
+            ClearDir(root);
+            SeedExport(root, true);
+            ProjectExportBook trailing = new ProjectExportBook(root + Path.DirectorySeparatorChar, true);
+            trailing.Try("SIMATIC SD block FB_Pump", () => trailing.RecordSd(PumpBase, "FB_Pump", "dcl v1", null, null, null, null), null);
+            RecordOther(trailing, "other v1");
+            report = trailing.Finish("Projekt1");
+            Check(report.Success && report.Removed.Count == 1 && !File.Exists(PumpFile(root, ".s7res")), "M3: with a trailing separator the managed .s7res is still removed");
+
+            // M4. A manifest that parses but cannot be decoded (lone surrogate): no exception, nothing removed.
+            ClearDir(root);
+            SeedExport(root, true);
+            File.WriteAllText(manifestPath, "{\"files\":[\"" + OtherBase + ".s7dcl\",\"\\uD800\",\"" + PumpBase + ".s7dcl\"]}");
+            ProjectExportBook surrogate = new ProjectExportBook(root, true);
+            RecordOther(surrogate, "other v1");
+            report = surrogate.Finish("Projekt1");
+            Check(report.Success && report.Removed.Count == 0 && File.Exists(PumpFile(root, ".s7dcl")), "M4: an undecodable manifest removes nothing");
+            Check(report.Warnings.Any(w => w.Contains("not valid JSON")), "M4: reported as invalid");
         }
         finally
         {

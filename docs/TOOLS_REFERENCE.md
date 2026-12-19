@@ -2296,7 +2296,11 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
   fails at any point, also before Openness returned anything, those previous files and manifest entries stay.
   Paths are compared case-insensitively, so a case-only rename (`Pump` to `PUMP`) never deletes the new files.
 - Manifest safety: a `tia-export.json` that is not a JSON object with a `files` array is replaced and no stale file is
-  removed in that run (warning). Entries outside the export folder or with invalid characters are ignored (warning).
+  removed in that run (warning); so is one whose text cannot be decoded. Only canonical relative entries are managed:
+  an entry outside the export folder, with invalid characters, an empty segment (`a//b`), a segment with a trailing
+  dot or space, or an 8.3 short-name segment (`PUMP~1`) is ignored (warning), so two spellings never name one file.
+  A stale file is never deleted through a junction or symbolic link below the export folder (warning, entry kept).
+  The export is serialized with other changes and project switches, so two exports never interleave.
   If the previous manifest cannot be read (locked), nothing is removed and the manifest is not rewritten (error). The
   manifest is published through a temporary file; if it cannot be replaced (for example read-only), the old manifest
   stays unchanged, the error is listed and the written files stay counted.
@@ -2823,7 +2827,7 @@ project texts (not allowed inside a transaction), `tia_import_scl_block` (may co
 tools that already open their own transaction (`hmi_import_json`, `hmi_patch_json`, `hmi_set_event_script`, …).
 The library tools `tia_instantiate_library_type`, `tia_instantiate_master_copy` and `tia_update_project_from_library`
 open their own transaction after opening a global library; `tia_create_watch_table` and `tia_set_watch_table_rows`
-open theirs after exporting the current rows. The VCI tools and `tia_styleguide_*` are serialized but not wrapped.
+open theirs after exporting the current rows. The VCI tools, `tia_export_project_files` and `tia_styleguide_*` are serialized but not wrapped.
 
 Switch it off with `"useTransactions": false` in the `tia` section of `config.json`. `tia_import_sd_block` then refuses
 writing imports (its `dry_run` still works), because it promises an unchanged project after a failed import.

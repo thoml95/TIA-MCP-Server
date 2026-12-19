@@ -58,7 +58,7 @@ namespace TiaOpennessMcp.Tools
             "plc_download", "plc_upload", "plc_compare_online",
             "tia_list_library_content", "tia_library_update_check", "tia_export_library_type_sd",
             // Write files, import or run checks; not verified as allowed inside a transaction.
-            "tia_get_watch_table", "vci_create_workspace", "vci_export_object", "vci_synchronize", "vci_delete_workspace",
+            "tia_get_watch_table", "tia_export_project_files", "vci_create_workspace", "vci_export_object", "vci_synchronize", "vci_delete_workspace",
             "tia_styleguide_load_rule_sets", "tia_styleguide_run"
         };
 
