@@ -2298,8 +2298,12 @@ with FPNO-21 (GSDML-V2.45-ABB-DRIVES-20250423, DAP `FPNO_DAP_V6`, standard teleg
 - Manifest safety: a `tia-export.json` that is not a JSON object with a `files` array is replaced and no stale file is
   removed in that run (warning); so is one whose text cannot be decoded. Only canonical relative entries are managed:
   an entry outside the export folder, with invalid characters, an empty segment (`a//b`), a segment with a trailing
-  dot or space, or an 8.3 short-name segment (`PUMP~1`) is ignored (warning), so two spellings never name one file.
-  A stale file is never deleted through a junction or symbolic link below the export folder (warning, entry kept).
+  dot or space, or a segment in 8.3 short-name form (`PRODUC~1`, `PUMP~12.S7D`; a long name such as
+  `FB_Pump~1_backup` is normal) is ignored (warning), so two spellings never name one file. The same rule applies to
+  the paths the export writes: an object or group whose name has the 8.3 short-name form is not written (error,
+  previous files kept); rename it. The manifest is decoded strictly as UTF-8. Nothing is written or deleted through a
+  junction or symbolic link below the export folder: a stale file behind one is kept (warning), an object whose path
+  runs through one is an error and keeps its previous files.
   The export is serialized with other changes and project switches, so two exports never interleave.
   If the previous manifest cannot be read (locked), nothing is removed and the manifest is not rewritten (error). The
   manifest is published through a temporary file; if it cannot be replaced (for example read-only), the old manifest

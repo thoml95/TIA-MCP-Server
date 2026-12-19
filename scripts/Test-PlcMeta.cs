@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
@@ -770,15 +771,82 @@ internal static class PlcMetaTests
             report = trailing.Finish("Projekt1");
             Check(report.Success && report.Removed.Count == 1 && !File.Exists(PumpFile(root, ".s7res")), "M3: with a trailing separator the managed .s7res is still removed");
 
-            // M4. A manifest that parses but cannot be decoded (lone surrogate): no exception, nothing removed.
+            // M4. A manifest that parses but cannot be decoded (lone surrogate after a valid stale entry): no exception,
+            //     the entries read before it are discarded, nothing is removed.
             ClearDir(root);
             SeedExport(root, true);
-            File.WriteAllText(manifestPath, "{\"files\":[\"" + OtherBase + ".s7dcl\",\"\\uD800\",\"" + PumpBase + ".s7dcl\"]}");
+            File.WriteAllText(manifestPath, "{\"files\":[\"" + PumpBase + ".s7res\",\"" + PumpBase + ".s7dcl\",\"\\uD800\",\"" + OtherBase + ".s7dcl\"]}");
             ProjectExportBook surrogate = new ProjectExportBook(root, true);
             RecordOther(surrogate, "other v1");
             report = surrogate.Finish("Projekt1");
-            Check(report.Success && report.Removed.Count == 0 && File.Exists(PumpFile(root, ".s7dcl")), "M4: an undecodable manifest removes nothing");
+            Check(report.Success && report.Removed.Count == 0 && File.Exists(PumpFile(root, ".s7dcl")) && File.Exists(PumpFile(root, ".s7res")), "M4: an undecodable manifest removes nothing, also entries before the bad one");
             Check(report.Warnings.Any(w => w.Contains("not valid JSON")), "M4: reported as invalid");
+
+            // M4b. Malformed UTF-8 bytes in the manifest: decoded strictly, so nothing is removed.
+            ClearDir(root);
+            SeedExport(root, true);
+            byte[] head = Encoding.UTF8.GetBytes("{\"files\":[\"" + PumpBase + ".s7res\",\"bad");
+            byte[] tail = Encoding.UTF8.GetBytes("\",\"" + OtherBase + ".s7dcl\"]}");
+            File.WriteAllBytes(manifestPath, head.Concat(new byte[] { 0xFF, 0xFE }).Concat(tail).ToArray());
+            ProjectExportBook badBytes = new ProjectExportBook(root, true);
+            RecordOther(badBytes, "other v1");
+            report = badBytes.Finish("Projekt1");
+            Check(report.Success && report.Removed.Count == 0 && File.Exists(PumpFile(root, ".s7res")), "M4b: malformed UTF-8 removes nothing");
+            Check(report.Warnings.Any(w => w.Contains("not valid JSON")), "M4b: reported as invalid");
+
+            // M5. A generated path with an 8.3 short-name segment (a group renamed to PRODUC~1) is not written.
+            ClearDir(root);
+            SeedExport(root, true);
+            string shortBase = "plc/PLC_1/blocks/PRODUC~1/FB_X";
+            ProjectExportBook shortName = new ProjectExportBook(root, true);
+            shortName.Try("SIMATIC SD block FB_X", () => shortName.RecordSd(shortBase, "FB_X", "x v1", "x res", null, null, null), null);
+            RecordPump(shortName, "dcl v1", "res v1", null, null);
+            RecordOther(shortName, "other v1");
+            report = shortName.Finish("Projekt1");
+            Check(report.Errors.Count == 1 && report.Errors[0].Contains("8.3 short name"), "M5: the short-name path is refused with an error");
+            Check(!Directory.Exists(Path.Combine(root, "plc", "PLC_1", "blocks", "PRODUC~1")) && File.Exists(PumpFile(root, ".s7dcl")) && File.Exists(PumpFile(root, ".s7res")), "M5: nothing is written there and the other files stay");
+            Throws<InvalidOperationException>(() => shortName.Target("plc/PLC_1/types/UDT~1.xml"), "M5: Target refuses a short-name file");
+            Check(shortName.Target("plc/PLC_1/blocks/FB_Pump~1_backup.xml").EndsWith("FB_Pump~1_backup.xml"), "M5: a long name with ~1 is a normal name");
+
+            // M6. A long file name containing ~1 is managed: its stale file is removed.
+            ClearDir(root);
+            SeedExport(root, true);
+            string tildeRel = "plc/PLC_1/blocks/FB_Pump~1_backup.s7res";
+            File.WriteAllText(Path.Combine(root, tildeRel.Replace('/', Path.DirectorySeparatorChar)), "old");
+            File.WriteAllText(manifestPath, "{\"files\":[\"" + tildeRel + "\",\"" + PumpBase + ".s7dcl\",\"" + PumpBase + ".s7res\",\"" + OtherBase + ".s7dcl\"]}");
+            ProjectExportBook tilde = new ProjectExportBook(root, true);
+            RecordPump(tilde, "dcl v1", "res v1", null, null);
+            RecordOther(tilde, "other v1");
+            report = tilde.Finish("Projekt1");
+            Check(report.Success && report.Removed.Count == 1 && report.Removed[0] == tildeRel && !File.Exists(Path.Combine(root, tildeRel.Replace('/', Path.DirectorySeparatorChar))), "M6: the stale FB_Pump~1_backup.s7res is removed");
+
+            // M2b. The blocks folder is a junction: the SD pair is neither written nor its .s7res deleted through it.
+            ClearDir(root);
+            SeedExport(root, true);
+            string blocksDir = Path.Combine(root, "plc", "PLC_1", "blocks");
+            string outsideBlocks = root + "-blocks-target";
+            Directory.CreateDirectory(outsideBlocks);
+            foreach (string file in Directory.GetFiles(blocksDir)) File.Move(file, Path.Combine(outsideBlocks, Path.GetFileName(file)));
+            Directory.Delete(blocksDir);
+            try
+            {
+                System.Diagnostics.ProcessStartInfo link = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + blocksDir + "\" \"" + outsideBlocks + "\"");
+                link.UseShellExecute = false;
+                link.CreateNoWindow = true;
+                link.RedirectStandardOutput = true;
+                using (System.Diagnostics.Process process = System.Diagnostics.Process.Start(link)) { process.StandardOutput.ReadToEnd(); process.WaitForExit(); }
+                Check(File.Exists(PumpFile(root, ".s7res")), "M2b: the junction exists");
+                ProjectExportBook pair = new ProjectExportBook(root, true);
+                RecordPump(pair, "dcl v2", null, null, null);
+                report = pair.Finish("Projekt1");
+                Check(File.ReadAllText(Path.Combine(outsideBlocks, "FB_Pump.s7dcl")) == "dcl v1" && File.ReadAllText(Path.Combine(outsideBlocks, "FB_Pump.s7res")) == "res v1", "M2b: nothing outside is written or deleted");
+                Check(report.Errors.Count == 1 && report.Errors[0].Contains("junction") && ManifestFiles(root).Contains(PumpBase + ".s7res"), "M2b: reported, the manifest keeps the pair");
+            }
+            finally
+            {
+                if (Directory.Exists(blocksDir)) Directory.Delete(blocksDir);
+                Directory.Delete(outsideBlocks, true);
+            }
         }
         finally
         {
