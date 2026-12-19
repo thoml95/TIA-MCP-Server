@@ -283,7 +283,7 @@ namespace TiaOpennessMcp.Server
             var statusObj = new
             {
                 server = "TiaOpennessMcp",
-                version = "3.0.1",
+                version = "3.1.0",
                 mode = _config.Server.Mode,
                 port = _config.Server.Port,
                 connected = tia.IsConnected,
@@ -502,7 +502,7 @@ namespace TiaOpennessMcp.Server
                         ServerInfo = new ServerInfo
                         {
                             Name = "tia-portal-openness-v21",
-                            Version = "3.0.1"
+                            Version = "3.1.0"
                         },
                         Capabilities = new ServerCapabilities
                         {
