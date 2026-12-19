@@ -71,7 +71,9 @@ The server reads configuration from `config.json` located in its working or exec
     "host": "http://localhost:5001/",
     "port": 5001,
     "mode": "HttpAndStdio",
-    "enableCors": true
+    "enableCors": true,
+    "requireBearerToken": true,
+    "logHttpRequestDetails": false
   },
   "tia": {
     "keepAliveConnection": true,
@@ -86,7 +88,9 @@ The server reads configuration from `config.json` located in its working or exec
   - `"HttpAndStdio"`: Runs HTTP/SSE server in background while handling stdio messages.
   - `"Http"`: Standalone daemon serving HTTP/SSE only.
   - `"Stdio"`: Classic MCP stdio server only.
-- **`server.enableCors`** *(bool)*: Emits CORS headers (`*`) on all HTTP responses for web/agent browser access.
+- **`server.enableCors`** *(bool)*: Emits CORS headers for origins listed in the environment variable `TIA_MCP_CORS_ALLOWED_ORIGINS` (comma-separated). Without that variable, no CORS headers are sent.
+- **`server.requireBearerToken`** *(bool, default `true`)*: Every HTTP request must carry `Authorization: Bearer <token>`. The token is read only from the environment variable `TIA_MCP_BEARER_TOKEN`; if it is missing, the HTTP listener does not start. See *Bearer Token Authentication* in the README for how to generate and configure the token.
+- **`server.logHttpRequestDetails`** *(bool, default `false`)*: Also logs query strings and request bodies to stderr. This can expose session IDs, credentials, PLC values and project data.
 - **`tia.autoConnect`**, **`tia.preferredProcessId`**: obsolete and ignored. The server never attaches on its own (a busy TIA Portal, such as one running a firmware update, would otherwise stall the MCP handshake); clients call `tia_connect` with a `process_id`.
 - **`tia.keepAliveConnection`** *(bool)*: Retains project instance across all client sessions.
 - **`docs.locale`** *(string)*: Default locale for the `docs_*` tools (default: `"en-US"`).
